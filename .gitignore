@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+machine.json
+.env*
+service.json
+opencode.json*
+backups/
+hybrid-backups/
+*.db*
+.opencode/

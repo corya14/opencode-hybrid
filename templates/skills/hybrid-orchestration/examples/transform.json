@@ -1,0 +1,15 @@
+{
+  "prompt": "Rewrite the supplied text in plain language. Return only a JSON object with filename and content. Preserve the meaning; do not include commentary.",
+  "response_format": "json",
+  "timeout_seconds": 120,
+  "concurrency": 1,
+  "validation": {
+    "type": "object",
+    "required_keys": ["filename", "content"],
+    "matches_input": {"filename": "filename"},
+    "regex": {
+      "filename": "[A-Za-z0-9][A-Za-z0-9._-]{0,79}\\.md",
+      "content": "(?s).+"
+    }
+  }
+}

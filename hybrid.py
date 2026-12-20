@@ -1,0 +1,226 @@
+"""Install a portable subset of OpenCode configuration, or review an update."""
+import argparse
+import difflib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent
+TEMPLATES = ROOT / "templates"
+CONFIG = Path("opencode.json")
+AGENT = Path("agents/hybrid-update.md")
+
+
+def load(path):
+    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected an object in {path}")
+    return value
+
+
+def settings(path):
+    defaults = load(ROOT / "machine.example.json")
+    overrides = load(path)
+    if overrides.keys() - defaults.keys():
+        raise ValueError("Unknown machine settings: " + ", ".join(overrides.keys() - defaults.keys()))
+    s = defaults | overrides
+    for key, value in s.items():
+        if key != "limits" and (not isinstance(value, str) or not value.isprintable()):
+            raise ValueError(f"Invalid {key}")
+    for key in ("endpoint", "dashboard_url"):
+        if key == "dashboard_url" and not s["dashboard_script"]:
+            continue
+        url = urlsplit(s[key])
+        if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+                or url.query or url.fragment or re.search(r'[\s"\\`$;{}]', s[key])):
+            raise ValueError(f"Expected an HTTP(S) {key} without credentials, query or fragment")
+        s[key] = s[key].rstrip("/")
+    for key, pattern in {
+        "provider": r"[\w.-]+", "model": r"[\w./:-]+", "batch_model": r"[\w./:-]+",
+        "primary": r"[\w.-]+/[\w./:-]+(#[\w.-]+)?",
+        "worker_variant": r"[\w.-]*", "verifier_variant": r"[\w.-]*",
+    }.items():
+        if not re.fullmatch(pattern, s[key]):
+            raise ValueError(f"Invalid {key}")
+    limits = s["limits"]
+    if (not isinstance(limits, dict) or set(limits) != {"context", "input", "output"}
+            or not all(type(v) is int and v > 0 for v in limits.values())):
+        raise ValueError("Expected positive integer context, input and output limits")
+    if not s["opencode"]:
+        raise ValueError("Set opencode to an executable name or path")
+    for key in ("config_dir", "dashboard_script", "opencode"):
+        if s[key] and (key != "opencode" or os.path.dirname(s[key])):
+            s[key] = str((path.resolve().parent / Path(s[key]).expanduser()).resolve())
+    return s
+
+
+def command(*args):
+    if os.name == "nt":
+        return "& " + " ".join("'" + str(a).replace("'", "''") + "'" for a in args)
+    return shlex.join(map(str, args))
+
+
+def render(s, target):
+    local = s["provider"] + "/" + s["model"]
+    runner = target / "skills/hybrid-orchestration/runner.py"
+    tokens = dict(LOCAL=local, PRIMARY=s["primary"], ENDPOINT=s["endpoint"],
+                  BATCH=s["batch_model"], RUNNER=command(sys.executable, runner), DASHBOARD="")
+    for role in ("worker", "verifier"):
+        variant = s[role + "_variant"]
+        tokens[role.upper()] = local + ("#" + variant if variant else "")
+    if s["dashboard_script"]:
+        script = Path(s["dashboard_script"]).expanduser().resolve(strict=True)
+        launch = command(sys.executable, "-I", script)
+        tokens["DASHBOARD"] = (
+            f"HybridEye: Once at session start run `{launch}` unless the user opts out, "
+            "is stopping the dashboard or disallows commands or background processes. "
+            f"Respect approvals. If newly started, link [HybridEye]({s['dashboard_url']}). "
+            "If already running stay silent. On failure briefly report it and proceed. "
+            "Do not retry, open a browser, change ports or stop other processes.")
+    for path in sorted(TEMPLATES.rglob("*")):
+        if path.suffix not in {".md", ".json", ".jsonl", ".py"} or not path.is_file():
+            continue
+        text = re.sub(r"@([A-Z]+)@", lambda m: tokens[m[1]], path.read_text(encoding="utf-8"))
+        yield path.relative_to(TEMPLATES), text.encode()
+
+
+def merge(config, s):
+    provider = config.setdefault("providers", {}).setdefault(s["provider"], {})
+    provider.setdefault("name", s["provider"])
+    provider["package"] = "@opencode/ai/providers/openai-compatible"
+    provider.setdefault("settings", {})["baseURL"] = s["endpoint"]
+    model = provider.setdefault("models", {}).setdefault(s["model"], {})
+    model.setdefault("name", s["model"])
+    model.setdefault("limit", {}).update(s["limits"])
+    config.update(default_agent="hybrid", model=s["primary"].split("#")[0])
+    deny = dict(action="unsubscribe_*", resource="*", effect="deny")
+    permissions = config.setdefault("permissions", [])
+    if deny not in permissions:
+        permissions.append(deny)
+    return config
+
+
+def plan(target, s):
+    if (target / "opencode.jsonc").exists():
+        raise ValueError("JSONC detected. Merge manually or convert to strict opencode.json first.")
+    changes = {}
+    summary = []
+    for rel, data in [*render(s, target), (CONFIG, None)]:
+        path = target / rel
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError(f"Refusing symlink: {path}")
+        before = path.read_bytes() if path.exists() else None
+        if rel == CONFIG:
+            config = json.loads(before) if before is not None else {"$schema": "https://opencode.ai/config.json"}
+            original = json.dumps(config)
+            merge(config, s)
+            if original == json.dumps(config):
+                continue
+            data = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode()
+            summary.append("Managed settings: default agent/model, local provider package, "
+                           "endpoint, model limits and unsubscribe denial. Other keys retained.")
+        if before != data:
+            changes[rel] = before, data
+            summary.append(("Create " if before is None else "Replace ") + rel.as_posix())
+            if before and rel != CONFIG:
+                counts = {"-": 0, "+": 0}
+                for line in difflib.ndiff(before.decode(errors="replace").splitlines(),
+                                         data.decode().splitlines()):
+                    if line[0] in counts:
+                        counts[line[0]] += 1
+                summary[-1] += f" (+{counts['+']} -{counts['-']})"
+            if rel.parent.name in {"agents", "commands"}:
+                model = re.search(r'^model: "([^"]+)"', data.decode(), re.M)
+                if model:
+                    summary.append("  Target model: " + model[1])
+    return changes, "\n".join(summary)
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        f.write(data)
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def apply(target, changes):
+    if any(old is not None for old, new in changes.values()):
+        from datetime import datetime
+        base = target.parent / "hybrid-backups"
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=base))
+        print("Backup:", backup)
+        for rel, (old, new) in changes.items():
+            if old is not None:
+                write(backup / rel, old)
+    for rel, (old, new) in changes.items():
+        path = target / rel
+        if path.resolve() != path or (path.read_bytes() if path.exists() else None) != old:
+            raise ValueError(f"Target changed during review: {path}. Re-run the installer.")
+    for rel, (old, new) in changes.items():
+        write(target / rel, new)
+    print(f"Installed {len(changes)} files.")
+
+
+def review(target, s, summary):
+    if not (target / AGENT).is_file():
+        raise ValueError("Run the installer first to register hybrid-update.")
+    config = load(target / CONFIG)
+    provider = config["providers"][s["provider"]]
+    installed = (target / AGENT).read_text(encoding="utf-8")
+    expected = f'model: "{s["provider"]}/{s["model"]}"'
+    if (provider["settings"]["baseURL"].rstrip("/") != s["endpoint"]
+            or s["model"] not in provider["models"] or expected not in installed.splitlines()):
+        raise ValueError("Local endpoint or model changed. Review and run the installer manually.")
+    prompt = ("In under 120 words, explain this proposed update and what to verify. "
+              "Replace means overwrite the whole file. Counts show lines added/removed; "
+              "target models are from the proposed files. Do not infer unseen contents.\n" + summary)
+    with tempfile.TemporaryDirectory() as directory:
+        subprocess.run([s["opencode"], "--standalone", "run", "--agent", "hybrid-update",
+                        "--title", "Hybrid configuration review", "--model",
+                        s["provider"] + "/" + s["model"], prompt], cwd=directory,
+                       stdin=subprocess.DEVNULL, check=True, timeout=300)
+
+
+def main(assist=False):
+    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.version_info < (3, 10):
+        parser.error("Python 3.10 or newer required")
+    parser.add_argument("--settings", type=Path, default=ROOT / "machine.json")
+    parser.add_argument("--config-dir")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    try:
+        s = settings(args.settings.expanduser())
+        default = (Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode").resolve()
+        target = Path(args.config_dir or s["config_dir"] or default).expanduser().resolve()
+        if target.is_relative_to(ROOT):
+            raise ValueError("Keep live configuration outside the repository.")
+        print("Target:", target)
+        changes, summary = plan(target, s)
+        print(summary or "Already up to date.", flush=True)
+        if not changes or args.dry_run:
+            return
+        if assist:
+            if target != default:
+                raise ValueError("Agent review requires the default OpenCode config directory.")
+            review(target, s, summary)
+            if input("Apply these changes? Type yes: ").strip().lower() != "yes":
+                return
+        apply(target, changes)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError, EOFError) as e:
+        parser.exit(1, f"Stopped: {e}\n")
+
+
+if __name__ == "__main__":
+    main()

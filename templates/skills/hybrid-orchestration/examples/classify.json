@@ -1,0 +1,12 @@
+{
+  "prompt": "Classify the input. Return only a JSON object with category and confidence, where confidence is a number from 0 to 1 written as a decimal string.",
+  "response_format": "json",
+  "timeout_seconds": 120,
+  "concurrency": 1,
+  "validation": {
+    "type": "object",
+    "required_keys": ["category", "confidence"],
+    "allowed_values": {"category": ["billing", "technical", "other"]},
+    "regex": {"confidence": "0(?:\\.[0-9]+)?|1(?:\\.0+)?"}
+  }
+}

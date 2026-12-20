@@ -1,0 +1,14 @@
+{
+  "endpoint": "http://127.0.0.1:1235/v1",
+  "provider": "basalt",
+  "model": "qwen4-35b-a3b-nvfp4",
+  "batch_model": "qwen4",
+  "primary": "openai/gpt-6.3-astra#medium",
+  "worker_variant": "high",
+  "verifier_variant": "high",
+  "limits": {"context": 106496, "input": 106496, "output": 32768},
+  "config_dir": "",
+  "opencode": "opencode",
+  "dashboard_script": "",
+  "dashboard_url": "http://127.0.0.1:8765"
+}

@@ -1,0 +1,26 @@
+---
+name: hybrid-orchestration
+description: Plan and run mechanically validated local batches through local inference, then summarize exceptions for review.
+---
+
+# Hybrid orchestration batch runner
+
+Use this skill only for repetitive jobs with stable, deterministic acceptance checks. The primary model designs the prompt, schema and validation rules once. The Python runner sends items to local inference, retries each invalid item once with the error, checkpoints accepted outputs, and reports remaining failures. Local model output never changes its own acceptance criteria.
+
+## Workflow
+
+1. Design the prompt, schema, and deterministic checks from the task description and synthetic examples only. Do not send private samples or exception rows to the primary model.
+2. Create a manifest JSON and an input JSONL file. Each input line must be an object with a unique `id` and an `input` value. Copy and adapt `examples/classify.json` and `examples/items.jsonl`.
+3. Choose a new, isolated output directory for the batch. Preview with `--dry-run`; it makes no model requests.
+4. Run `@RUNNER@ --manifest job.json --input items.jsonl --output-dir ./batch-output`.
+5. The primary model may read only `astra-report.json`, which contains aggregate counts and opaque IDs. Never paste raw inputs, accepted outputs, checkpoints, or exception rows into the primary model. Match the opaque IDs to the local report_id field in exceptions.jsonl and review them locally. Mechanical checks do not establish semantic correctness; sample accepted rows locally when appropriate.
+
+## Manifest
+
+`prompt` is required. Endpoint and model are fixed to the installed runner defaults; manifest overrides are rejected. Other fields: positive `timeout_seconds` (default 120), `concurrency` (default 1, maximum 32), `response_format` (`json` by default, or `text`), and `validation`. A validation type is required. Validation supports `type` (`object` or `string`), `required_keys`, per-key `allowed_values`, full-match regular expressions, and `matches_input` mappings that require an output object field to equal the named input object field. Any object field constraint requires `type: object`. Keep concurrency at one unless the local server is known to handle parallel requests reliably.
+
+The runner has no cloud fallback. Transport/endpoint errors abort the batch immediately; they are not retried or escalated as model failures. Invalid model outputs receive one retry, for a maximum of two attempts. A failed batch can be resumed with the same manifest, input, and output directory; accepted and escalated items are not repeated. A fingerprint mismatch requires a fresh output directory. Do not reuse an output directory for a different job. Output directories and generated files rely on platform default access controls: owner-only permissions on POSIX systems, inherited ACLs on Windows.
+
+## Safety and limits
+
+Run potentially destructive transformations against copies in an isolated directory and validate with explicit file assertions or tests before applying results. The runner treats model responses as data; it does not write to source files or execute generated code. Avoid placing secrets or complete sensitive records in prompts. The runner persists inputs/results in its checkpoint and JSONL outputs, so protect the output directory accordingly. Network inference requires the configured local endpoint to be reachable. Python standard library only.
