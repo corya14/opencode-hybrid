@@ -1,6 +1,7 @@
 """Install a portable subset of OpenCode configuration, or review an update."""
 import argparse
 import difflib
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ def settings(path):
         raise ValueError("Unknown machine settings: " + ", ".join(overrides.keys() - defaults.keys()))
     s = defaults | overrides
     for key, value in s.items():
-        if key != "limits" and (not isinstance(value, str) or not value.isprintable()):
+        if key not in {"limits", "basalt_contexts"} and (not isinstance(value, str) or not value.isprintable()):
             raise ValueError(f"Invalid {key}")
     for key in ("endpoint", "dashboard_url"):
         if key == "dashboard_url" and not s["dashboard_script"]:
@@ -52,6 +53,11 @@ def settings(path):
     if (not isinstance(limits, dict) or set(limits) != {"context", "input", "output"}
             or not all(type(v) is int and v > 0 for v in limits.values())):
         raise ValueError("Expected positive integer context, input and output limits")
+    contexts = s["basalt_contexts"]
+    if (not isinstance(contexts, list)
+            or any(type(n) is not int or n % 1024 or n <= limits["output"] for n in contexts)
+            or len(set(contexts)) != len(contexts)):
+        raise ValueError("basalt_contexts must be unique multiples of 1024 larger than limits.output")
     if not s["opencode"]:
         raise ValueError("Set opencode to an executable name or path")
     for key in ("config_dir", "dashboard_script", "opencode"):
@@ -91,14 +97,62 @@ def render(s, target):
         yield path.relative_to(TEMPLATES), text.encode()
 
 
-def merge(config, s):
+def basalt_context(s):
+    """Read only the configured inference server, never the authenticated control API."""
+    url = urlsplit(s["endpoint"])
+    connection = HTTPSConnection if url.scheme == "https" else HTTPConnection
+    conn = connection(url.hostname, url.port, timeout=5)
+    try:
+        conn.request("GET", url.path + "/models", headers={"Accept": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError(f"Basalt /models returned HTTP {response.status}")
+        body = response.read(1024 * 1024 + 1)
+        if len(body) > 1024 * 1024:
+            raise ValueError("Basalt /models response exceeds 1 MiB")
+        data = json.loads(body)
+    except (HTTPException, OSError, json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError("Cannot read Basalt /models. Check the endpoint and load a profile first.") from exc
+    finally:
+        conn.close()
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("Invalid Basalt /models response")
+    matches = [r for r in rows if isinstance(r, dict) and r.get("id") == s["model"]]
+    if len(matches) != 1:
+        raise ValueError(f"Expected exactly one Basalt model named {s['model']}")
+    status = matches[0].get("status")
+    if not isinstance(status, dict) or status.get("value") != "loaded":
+        raise ValueError("Basalt model is not loaded. Finish loading a profile and retry.")
+    context = matches[0].get("context_length")
+    if type(context) is not int or context not in s["basalt_contexts"]:
+        raise ValueError("Basalt context_length missing or not in machine.json basalt_contexts")
+    return context
+
+
+def merge(config, s, *, active=None):
     provider = config.setdefault("providers", {}).setdefault(s["provider"], {})
     provider.setdefault("name", s["provider"])
     provider["package"] = "@opencode/ai/providers/openai-compatible"
     provider.setdefault("settings", {})["baseURL"] = s["endpoint"]
-    model = provider.setdefault("models", {}).setdefault(s["model"], {})
+    models = provider.setdefault("models", {})
+    model = models.setdefault(s["model"], {})
     model.setdefault("name", s["model"])
-    model.setdefault("limit", {}).update(s["limits"])
+    limits = s["limits"]
+    if s["basalt_contexts"]:
+        if active not in s["basalt_contexts"] or model.get("modelID", s["model"]) != s["model"]:
+            raise ValueError("Active context or configured modelID does not match Basalt")
+        # Keep agent references stable. Picker entries are aliases, not server-side switches.
+        limits = dict(limits, context=active, input=active)
+        for context in s["basalt_contexts"]:
+            label = f"{context // 1024}k"
+            key = f"{s['model']}-{label}"
+            entry = models.setdefault(key, {"modelID": s["model"]})
+            if entry.get("modelID") != s["model"]:
+                raise ValueError(f"Existing OpenCode model {key} has a different mapping")
+            entry.setdefault("name", f"{model['name']} · {label}")
+            entry.setdefault("limit", {}).update(limits, context=context, input=context)
+    model.setdefault("limit", {}).update(limits)
     config.update(default_agent="hybrid", model=s["primary"].split("#")[0])
     deny = dict(action="unsubscribe_*", resource="*", effect="deny")
     permissions = config.setdefault("permissions", [])
@@ -128,7 +182,12 @@ def plan(target, s, *, allow_endpoint_change=False, preview=False):
                     raise ValueError(warning)
                 summary.append("WARNING: " + warning)
             original = json.dumps(config)
-            merge(config, s)
+            active = None
+            if s["basalt_contexts"]:
+                active = basalt_context(s)
+                summary.append(f"Basalt: {s['model']} loaded at {active // 1024}k ({active} tokens); "
+                               f"output cap {s['limits']['output']}.")
+            merge(config, s, active=active)
             if original == json.dumps(config):
                 continue
             data = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode()
@@ -221,7 +280,10 @@ def main(assist=False):
         print("Target:", target)
         changes, summary = plan(target, s, preview=args.dry_run,
                                 allow_endpoint_change=not assist and args.allow_endpoint_change)
-        print(summary or "Already up to date.", flush=True)
+        if summary:
+            print(summary, flush=True)
+        if not changes:
+            print("Already up to date.", flush=True)
         if not changes or args.dry_run:
             return
         if assist:

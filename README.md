@@ -46,6 +46,7 @@ Keys in `machine.example.json`:
 | `primary` | Your primary model string (e.g. `openai/gpt-6.3-astra#medium`) |
 | `worker_variant`, `verifier_variant` | Reasoning-effort variants; an **empty string means default** |
 | `limits` | `{context, input, output}` token limits for the local model |
+| `basalt_contexts` | Basalt context sizes enabling the multi-context picker; `[]` (default) disables it — see section 4 |
 | `config_dir` | OpenCode config dir; empty = default (see below) |
 | `opencode` | `opencode` executable name/path |
 | `dashboard_script` | Optional path to an external HybridEye `ensure.py`; empty disables it |
@@ -118,6 +119,60 @@ installed config, the updater refuses to run and cannot override the
 manually. The agent review flow only works with the **default**
 config dir.
 
+## 4. Basalt context sizes
+
+A Basalt/bapepper box loads one context size at a time. `basalt_contexts`
+in `machine.json` opts in to multi-context support, e.g.
+`[65536, 106496, 135168, 262144]`; `[]` (the default) disables it.
+
+- Entries must be unique multiples of 1024 greater than `limits.output`;
+  list the distinct effective max-contexts of your bapepper profiles: a
+  profile's own `max-context`, or the entry `defaults` when it has none
+  (`104k` inherits `106496`); profiles sharing a size (`64k`, `64k
+  fp16`) collapse into one entry. `endpoint`/`provider`/`model` stay as
+  they are.
+
+With the key non-empty, every installer run — `--dry-run` included — reads
+`GET <endpoint>/models` (usually `http://<host>:1235/v1/models`), the
+unauthenticated Basalt API; no bapepper token, control endpoints never
+touched. It matches `model` exactly and requires status `loaded` plus a
+`context_length` listed in `basalt_contexts`; any mismatch stops the run
+with no writes at all. Then it:
+
+- sets the unsuffixed base model's `limit.context`/`limit.input` to the
+  detected size — pinned agents use that id, so they reflect the size
+  only as of the last install;
+- adds a picker id per size, `<model>-<context // 1024>k` (e.g. `-64k`,
+  `-104k`, `-132k`, `-256k`), same provider and endpoint, with `modelID`
+  pinned to the base alias;
+- shares your configurable `limits.output` across all entries — 32768 is
+  a recommended starting point; it is only a client-side budget, so
+  Basalt answer-room stays automatic and the server is never changed.
+
+**The picker does not switch the backend** — it only sets the assumed
+budget; the server keeps serving the loaded profile.
+
+### Switching context sizes
+
+Once per machine: `git pull --ff-only` here and edit the ignored
+`machine.json` (set `basalt_contexts`, keep the LAN endpoint). Then, only
+if needed, switch profiles on the Basalt box from the separate bapepper
+clone:
+
+```sh
+./bapepper list      # available "<alias> / <profile>" names
+./bapepper unload    # required before loading another profile
+./bapepper load      # pick the profile with the target context
+```
+
+After each switch, re-run the installer on **every** client machine
+(`.\install.ps1` on Windows); `/reload` in OpenCode if needed — no restart:
+
+```sh
+./install.sh --dry-run
+./install.sh
+```
+
 ## Scope and privacy
 
 - No credentials are stored or requested by this repo; OpenCode auth and any
@@ -134,6 +189,7 @@ config dir.
 
 ```
 machine.example.json   Template machine config — copy to machine.json
+AGENTS.md              Repo-level maintainer contract for coding agents — never installed
 install.sh / install.ps1  Thin wrappers around hybrid.py
 update.py              Review-then-apply update flow via local hybrid-update agent
 templates/agents/      Agent definitions (hybrid, worker, verifier, scout, local, …)

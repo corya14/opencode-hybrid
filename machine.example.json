@@ -7,6 +7,7 @@
   "worker_variant": "high",
   "verifier_variant": "high",
   "limits": {"context": 106496, "input": 106496, "output": 32768},
+  "basalt_contexts": [],
   "config_dir": "",
   "opencode": "opencode",
   "dashboard_script": "",

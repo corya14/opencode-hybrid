@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -37,6 +38,82 @@ class InstallerTests(unittest.TestCase):
             self.assertIn(f'model: "edge/test{suffix}"', text)
         self.run_cli()
         self.assertFalse((self.target.parent / "hybrid-backups").exists())
+
+    def configure_basalt(self, contexts):
+        settings = hybrid.load(self.settings)
+        settings.update(endpoint="http://localhost:1235/v1", basalt_contexts=contexts)
+        self.settings.write_text(json.dumps(settings))
+
+    @patch("hybrid.HTTPConnection")
+    def test_basalt_picker_and_active_limits(self, connection):
+        contexts = [65536, 106496, 135168, 262144]
+        self.configure_basalt(contexts)
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        row = {"id": "test", "status": {"value": "loaded"}, "context_length": 135168}
+        response.read.return_value = json.dumps({"data": [row]}).encode()
+        self.assertIn("132k", self.run_cli("--dry-run"))
+        connection.return_value.request.assert_called_once_with(
+            "GET", "/v1/models", headers={"Accept": "application/json"})
+        self.assertFalse(self.target.exists())
+        self.run_cli()
+        path = self.target / hybrid.CONFIG
+        config = hybrid.load(path)
+        models = config["providers"]["edge"]["models"]
+        self.assertEqual(len(models), 5)
+        for size in contexts:
+            entry = models[f"test-{size // 1024}k"]
+            self.assertEqual(entry["modelID"], "test")
+            self.assertEqual(entry["limit"], dict(context=size, input=size, output=32768))
+        self.assertEqual(models["test"]["limit"], models["test-132k"]["limit"])
+        self.assertIn('model: "edge/test"', (self.target / "agents/worker.md").read_text())
+        self.run_cli()
+        self.assertFalse((self.target.parent / "hybrid-backups").exists())
+        row["context_length"] = 65536
+        response.read.return_value = json.dumps({"data": [row]}).encode()
+        self.run_cli()
+        models["test"]["limit"] = models["test-64k"]["limit"]
+        self.assertEqual(hybrid.load(path), config)
+
+    @patch("hybrid.HTTPConnection")
+    def test_basalt_fails_closed(self, connection):
+        self.configure_basalt([65536])
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        row = {"id": "test", "status": {"value": "loaded"}, "context_length": 65536}
+        for rows in ([], [row, row], [dict(row, id="other")], [dict(row, status={"value": "loading"})],
+                     [dict(row, context_length=8192)], [dict(row, context_length=None)]):
+            response.read.return_value = json.dumps({"data": rows}).encode()
+            with self.assertRaises(SystemExit):
+                self.run_cli()
+        connection.return_value.request.side_effect = ConnectionRefusedError
+        with self.assertRaises(SystemExit):
+            self.run_cli()
+        self.assertFalse(self.target.exists())
+
+    @patch("hybrid.HTTPConnection")
+    def test_basalt_opt_in_validation(self, connection):
+        for invalid in ("64k", [65536, 65536], [32768], [65537], [True]):
+            self.configure_basalt(invalid)
+            with self.assertRaises(SystemExit):
+                self.run_cli()
+        self.configure_basalt([])
+        self.run_cli()
+        connection.assert_not_called()
+        models = hybrid.load(self.target / hybrid.CONFIG)["providers"]["edge"]["models"]
+        self.assertEqual(list(models), ["test"])
+
+    @patch("hybrid.basalt_context", return_value=65536)
+    def test_basalt_existing_mapping_not_overwritten(self, detect):
+        self.configure_basalt([65536])
+        self.target.mkdir(parents=True)
+        path = self.target / hybrid.CONFIG
+        original = b'{"providers":{"edge":{"models":{"test-64k":{"modelID":"other"}}}}}'
+        path.write_bytes(original)
+        with self.assertRaises(SystemExit):
+            self.run_cli()
+        self.assertEqual(path.read_bytes(), original)
+        self.assertFalse((self.target / hybrid.AGENT).exists())
 
     def test_existing_endpoint_requires_explicit_installer_override(self):
         self.target.mkdir(parents=True)
