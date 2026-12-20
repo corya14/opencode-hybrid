@@ -28,6 +28,13 @@ cp machine.example.json machine.json   # macOS/Linux
 Copy-Item machine.example.json machine.json   # Windows
 ```
 
+**Existing users:** if this setup (or a compatible one) is already installed,
+edit `machine.json` so it matches what is live — the `endpoint` your local
+server actually serves, the `model` it serves, the optional `dashboard_script`
+you use, and the `worker_variant` / `verifier_variant` variants you want.
+Then preview with `--dry-run` and apply with the normal installer; it merges
+incrementally and never demands a fresh install (see next section).
+
 Keys in `machine.example.json`:
 
 | Key | Meaning |
@@ -49,7 +56,8 @@ Default config dir: `$XDG_CONFIG_HOME/opencode`, falling back to
 
 ## 2. Install
 
-Preview, then apply:
+Preview, then apply. Re-running the installer on an existing install is an
+incremental merge — it does not uninstall or reset anything:
 
 ```sh
 ./install.sh --dry-run    # macOS/Linux: show what would change
@@ -66,6 +74,11 @@ Options:
 - `--dry-run` — report planned changes only, write nothing
 - `--settings PATH` — target a specific settings file
 - `--config-dir PATH` — target a specific OpenCode config directory
+- `--allow-endpoint-change` — required to **apply** when the already-installed
+  provider's `baseURL` differs from `endpoint` in `machine.json` (compared
+  ignoring trailing slashes). `--dry-run` never requires it, so preview first.
+  `update.py` cannot override this guard: when the endpoint changed, review
+  the difference and run the installer with this flag yourself.
 
 Both wrappers honor the `PYTHON` env var if set (otherwise they pick
 `python3` / `py -3` / `python`).
@@ -100,8 +113,9 @@ Otherwise it starts the **no-tools** local `hybrid-update` agent via
 asks for explicit confirmation before anything is applied. The agent prompt
 supplies only file names, line-change counts and target model IDs, never
 config contents. If `endpoint` or `model` in `machine.json` differs from the
-installed config, the updater refuses to run; review that change and run the
-installer manually. The agent review flow only works with the **default**
+installed config, the updater refuses to run and cannot override the
+`--allow-endpoint-change` guard; review that change and run the installer
+manually. The agent review flow only works with the **default**
 config dir.
 
 ## Scope and privacy

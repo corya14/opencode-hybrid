@@ -16,13 +16,13 @@ permissions:
     resource: "*"
     effect: allow
   - action: "shell"
-    resource: "python3 -m unittest"
+    resource: "@PYTHON@ -m unittest"
     effect: ask
   - action: "shell"
-    resource: "python3 -m unittest discover"
+    resource: "@PYTHON@ -m unittest discover"
     effect: ask
   - action: "shell"
-    resource: "python3 -m pytest"
+    resource: "@PYTHON@ -m pytest"
     effect: ask
   - action: "shell"
     resource: "pytest"

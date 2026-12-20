@@ -70,7 +70,8 @@ def render(s, target):
     local = s["provider"] + "/" + s["model"]
     runner = target / "skills/hybrid-orchestration/runner.py"
     tokens = dict(LOCAL=local, PRIMARY=s["primary"], ENDPOINT=s["endpoint"],
-                  BATCH=s["batch_model"], RUNNER=command(sys.executable, runner), DASHBOARD="")
+                  BATCH=s["batch_model"], RUNNER=command(sys.executable, "-X", "utf8", runner),
+                  PYTHON="python" if os.name == "nt" else "python3", DASHBOARD="")
     for role in ("worker", "verifier"):
         variant = s[role + "_variant"]
         tokens[role.upper()] = local + ("#" + variant if variant else "")
@@ -106,7 +107,7 @@ def merge(config, s):
     return config
 
 
-def plan(target, s):
+def plan(target, s, *, allow_endpoint_change=False, preview=False):
     if (target / "opencode.jsonc").exists():
         raise ValueError("JSONC detected. Merge manually or convert to strict opencode.json first.")
     changes = {}
@@ -118,6 +119,14 @@ def plan(target, s):
         before = path.read_bytes() if path.exists() else None
         if rel == CONFIG:
             config = json.loads(before) if before is not None else {"$schema": "https://opencode.ai/config.json"}
+            provider = config.get("providers", {}).get(s["provider"], {})
+            current = provider.get("settings", {}).get("baseURL", "")
+            if current and current.rstrip("/") != s["endpoint"] and not allow_endpoint_change:
+                warning = (f"Existing {s['provider']} endpoint differs. Match machine.json to the "
+                           "installed endpoint or run the installer with --allow-endpoint-change.")
+                if not preview:
+                    raise ValueError(warning)
+                summary.append("WARNING: " + warning)
             original = json.dumps(config)
             merge(config, s)
             if original == json.dumps(config):
@@ -199,6 +208,9 @@ def main(assist=False):
     parser.add_argument("--settings", type=Path, default=ROOT / "machine.json")
     parser.add_argument("--config-dir")
     parser.add_argument("--dry-run", action="store_true")
+    if not assist:
+        parser.add_argument("--allow-endpoint-change", action="store_true",
+                            help="Allow replacing an existing provider's base URL")
     args = parser.parse_args()
     try:
         s = settings(args.settings.expanduser())
@@ -207,7 +219,8 @@ def main(assist=False):
         if target.is_relative_to(ROOT):
             raise ValueError("Keep live configuration outside the repository.")
         print("Target:", target)
-        changes, summary = plan(target, s)
+        changes, summary = plan(target, s, preview=args.dry_run,
+                                allow_endpoint_change=not assist and args.allow_endpoint_change)
         print(summary or "Already up to date.", flush=True)
         if not changes or args.dry_run:
             return
