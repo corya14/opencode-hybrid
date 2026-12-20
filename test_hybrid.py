@@ -21,6 +21,14 @@ class InstallerTests(unittest.TestCase):
         self.settings = self.root / "settings.json"
         self.settings.write_text('{"provider":"edge","model":"test","worker_variant":""}')
         self.args = ["install", "--settings", str(self.settings)]
+        self.file = self.root / "offering.json"
+        self.configure_basalt([65536])
+        http = patch("hybrid.HTTPConnection")
+        self.addCleanup(http.stop)
+        self.response = http.start().return_value.getresponse.return_value
+        self.response.status = 200
+        self.row = {"id": "test", "status": {"value": "loaded"}, "context_length": 65536}
+        self.response.read.return_value = json.dumps({"data": [self.row]}).encode()
 
     def run_cli(self, *args, assist=False):
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.target.parent)), \
@@ -39,9 +47,91 @@ class InstallerTests(unittest.TestCase):
         self.run_cli()
         self.assertFalse((self.target.parent / "hybrid-backups").exists())
 
+    def test_portable_example(self):
+        example = hybrid.ROOT / "offering.example.json"
+        catalog = hybrid.offering({"offering_file": str(example)})
+        self.assertEqual(catalog, {"qwen4-35b-a3b-nvfp4": [65536, 106496, 135168, 262144]})
+
+    def test_refresh_after_alias_and_context_switch(self):
+        self.settings.write_text(json.dumps(dict(hybrid.load(self.settings), batch_model="old")))
+        machine = self.settings.read_bytes()
+        self.run_cli()
+        path = self.target / hybrid.CONFIG
+        config = hybrid.load(path)
+        config.update(model="custom/primary", default_agent="other")
+        path.write_text(json.dumps(config))
+        worker = self.target / "agents/worker.md"
+        note = b'custom example:\r\nmodel: "edge/test"\r\n'
+        worker.write_bytes(worker.read_bytes().replace(b'edge/test"', b'edge/test#medium"') + note)
+        primary = self.target / "agents/hybrid.md"
+        original = primary.read_bytes() + b"custom primary\n"
+        primary.write_bytes(original)
+        self.file.write_text(json.dumps({"version": 1, "models": [
+            {"id": "next", "contexts": [65536, 135168]}]}))
+        self.response.read.return_value = json.dumps({"data": [
+            dict(self.row, id="next", context_length=135168)]}).encode()
+        args = ("--refresh-loaded", "next", "135168")
+        self.run_cli(*args)
+        self.assertEqual(self.settings.read_bytes(), machine)
+        self.assertEqual(primary.read_bytes(), original)
+        self.assertIn(b'edge/next#medium"', worker.read_bytes())
+        self.assertTrue(worker.read_bytes().endswith(note))
+        for name in ("agents/local", "agents/scout", "agents/verifier", "agents/gmail",
+                     "agents/unsubscribe", "agents/hybrid-update", "commands/local", "commands/scout"):
+            data = (self.target / f"{name}.md").read_bytes()
+            self.assertIn(b'model: "edge/next', data)
+            self.assertNotIn(b"edge/test", data)
+        runner = self.target / "skills/hybrid-orchestration/runner.py"
+        self.assertIn(b'DEFAULT_MODEL = "next"', runner.read_bytes())
+        config = hybrid.load(path)
+        self.assertEqual((config["model"], config["default_agent"]), ("custom/primary", "other"))
+        models = config["providers"]["edge"]["models"]
+        self.assertEqual(models["next"]["limit"]["context"], 135168)
+        self.assertEqual(models["next-64k"]["modelID"], "next")
+        self.assertIn("test", models)
+        self.assertIn("Already up to date.", self.run_cli(*args))
+        self.response.read.return_value = json.dumps({"data": [dict(self.row, id="next")]}).encode()
+        self.run_cli("--refresh-loaded", "next", "65536")
+        self.assertEqual(hybrid.load(path)["providers"]["edge"]["models"]["next"]["limit"]["input"], 65536)
+
+    def test_refresh_stale_load_or_custom_guard_fails_before_writes(self):
+        for alias, size in (("wrong", "65536"), ("test", "135168"), ("", "65536")):
+            with self.assertRaises(SystemExit):
+                self.run_cli("--refresh-loaded", alias, size)
+        self.assertFalse(self.target.exists())
+        self.run_cli("--refresh-loaded", "test", "65536")
+        gmail = self.target / "agents/gmail.md"
+        gmail.write_bytes(gmail.read_bytes().replace(b"active model", b"modified guard"))
+        with self.assertRaises(SystemExit):
+            self.run_cli("--refresh-loaded", "test", "65536")
+        self.assertFalse((self.target.parent / "hybrid-backups").exists())
+
+    def test_refresh_cannot_change_endpoints(self):
+        args = ("--refresh-loaded", "test", "65536")
+        with self.assertRaises(SystemExit):
+            self.run_cli(*args, "--allow-endpoint-change")
+        self.run_cli(*args)
+        runner = self.target / "skills/hybrid-orchestration/runner.py"
+        original = runner.read_bytes()
+        for key in (b"DEFAULT_ENDPOINT", b"DEFAULT_MODEL"):
+            custom = original.replace(key, b"CUSTOM")
+            runner.write_bytes(custom)
+            with self.assertRaises(SystemExit):
+                self.run_cli(*args)
+            self.assertEqual(runner.read_bytes(), custom)
+        runner.write_bytes(original)
+        path = self.target / hybrid.CONFIG
+        before = path.read_bytes().replace(b"localhost", b"another-host")
+        path.write_bytes(before)
+        with self.assertRaises(SystemExit):
+            self.run_cli(*args)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse((self.target.parent / "hybrid-backups").exists())
+
     def configure_basalt(self, contexts):
         settings = hybrid.load(self.settings)
-        settings.update(endpoint="http://localhost:1235/v1", basalt_contexts=contexts)
+        settings.update(endpoint="http://localhost:1235/v1", offering_file=self.file.name)
+        self.file.write_text(json.dumps({"version": 1, "models": [{"id": "test", "contexts": contexts}]}))
         self.settings.write_text(json.dumps(settings))
 
     @patch("hybrid.HTTPConnection")
@@ -92,19 +182,84 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(self.target.exists())
 
     @patch("hybrid.HTTPConnection")
-    def test_basalt_opt_in_validation(self, connection):
-        for invalid in ("64k", [65536, 65536], [32768], [65537], [True]):
+    def test_offering_validation(self, connection):
+        for invalid in ("64k", [], [65536, 65536], [65537], [True]):
             self.configure_basalt(invalid)
             with self.assertRaises(SystemExit):
                 self.run_cli()
-        self.configure_basalt([])
-        self.run_cli()
+        row = {"id": "test", "contexts": [65536]}
+        for data in ({}, {"version": True, "models": [row]}, {"version": 2, "models": [row]},
+                     {"version": 1, "models": []}, {"version": 1, "models": [row, row]},
+                     {"version": 1, "models": [row, dict(row, id="test-64k")]},
+                     {"version": 1, "models": [dict(row, id='bad"alias')]}):
+            self.file.write_text(json.dumps(data))
+            with self.assertRaises(SystemExit):
+                self.run_cli("--dry-run")
         connection.assert_not_called()
-        models = hybrid.load(self.target / hybrid.CONFIG)["providers"]["edge"]["models"]
-        self.assertEqual(list(models), ["test"])
+        self.assertFalse(self.target.exists())
 
-    @patch("hybrid.basalt_context", return_value=65536)
-    def test_basalt_existing_mapping_not_overwritten(self, detect):
+    @patch("hybrid.subprocess.run")
+    def test_live_required_even_for_legacy_settings(self, run):
+        self.settings.write_text('{"basalt_contexts":[65536]}')
+        run.side_effect = subprocess.TimeoutExpired("client", 15)
+        for assist in (True, False):
+            with self.assertRaises(SystemExit):
+                self.run_cli(assist=assist)
+        self.assertFalse(self.target.exists())
+        run.side_effect = None
+        run.return_value.stdout = b'{"profiles":["fake / 64k"]}'
+        with self.assertRaises(SystemExit):
+            self.run_cli("--dry-run")
+        run.return_value.stdout = self.file.read_bytes()
+        self.run_cli()
+        self.assertEqual(run.call_args.args[0], [sys.executable, "-I",
+                         str(hybrid.ROOT.parent / "bapepper" / "bapepper"), "list", "--json"])
+        self.assertIn('"basalt/test"', (self.target / "agents/local.md").read_text())
+        run.reset_mock()
+        self.run_cli("--offering", str(self.file))
+        run.assert_not_called()
+
+    def test_auto_selection_and_pin(self):
+        self.configure_basalt([32768, 65536])
+        with self.assertRaises(SystemExit):
+            self.run_cli()
+        self.file.write_text(json.dumps({"version": 1, "models": [
+            {"id": alias, "contexts": [65536]} for alias in ("test", "other")]}))
+        self.response.read.return_value = json.dumps({"data": [self.row, dict(self.row, id="other")]}).encode()
+        settings = hybrid.load(self.settings)
+        self.settings.write_text(json.dumps(dict(settings, model="")))
+        with self.assertRaises(SystemExit):
+            self.run_cli()
+        self.assertFalse(self.target.exists())
+        self.settings.write_text(json.dumps(settings))
+        self.run_cli()
+        models = hybrid.load(self.target / hybrid.CONFIG)["providers"]["edge"]["models"]
+        self.assertEqual(set(models), {"test", "test-64k"})
+
+    def test_client_script_refresh_and_failure(self):
+        client = self.root / "test client"
+        client.write_text(
+            "import pathlib, sys\n"
+            "assert sys.argv[1:] == ['list', '--json']\n"
+            "print(pathlib.Path(__file__).with_name('offering.json').read_text())\n")
+        self.settings.write_text(json.dumps({"bapepper": client.name}))
+        self.run_cli()
+        config = self.target / hybrid.CONFIG
+        runner = self.target / "skills/hybrid-orchestration/runner.py"
+        self.assertIn('DEFAULT_MODEL = "test"', runner.read_text(encoding="utf-8"))
+        self.file.write_text(json.dumps({"version": 1, "models": [
+            {"id": "test", "contexts": [106496, 65536]}]}))
+        self.run_cli()
+        models = hybrid.load(config)["providers"]["basalt"]["models"]
+        self.assertEqual(models["test-104k"]["name"], "test · 104k")
+        before = config.read_bytes()
+        self.file.unlink()
+        for assist in (True, False):
+            with self.assertRaises(SystemExit):
+                self.run_cli(assist=assist)
+        self.assertEqual(config.read_bytes(), before)
+
+    def test_basalt_existing_mapping_not_overwritten(self):
         self.configure_basalt([65536])
         self.target.mkdir(parents=True)
         path = self.target / hybrid.CONFIG
@@ -157,6 +312,15 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(data["mcp"], {"servers": {}})
         backup, = (self.target.parent / "hybrid-backups").glob("*/opencode.json")
         self.assertEqual(backup.read_bytes(), original)
+
+    def test_stale_review_writes_nothing(self):
+        self.target.mkdir(parents=True)
+        path = self.target / hybrid.CONFIG
+        path.write_bytes(b'{"changed":true}')
+        with self.assertRaisesRegex(ValueError, "Target changed"):
+            hybrid.apply(self.target, {hybrid.CONFIG: (b'{}', b'{"new":true}')})
+        self.assertEqual(path.read_bytes(), b'{"changed":true}')
+        self.assertFalse((self.target.parent / "hybrid-backups").exists())
 
     def test_refuse_jsonc_and_invalid_json(self):
         self.target.mkdir(parents=True)
