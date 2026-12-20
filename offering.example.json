@@ -2,6 +2,10 @@
   "version": 1,
   "models": [
     {
+      "id": "atomicchat-qwen4-35b-a3b-uncensored-iq4-xs",
+      "contexts": [65536, 106496, 135168, 262144]
+    },
+    {
       "id": "qwen4-35b-a3b-nvfp4",
       "contexts": [65536, 106496, 135168, 262144]
     }

@@ -50,7 +50,10 @@ class InstallerTests(unittest.TestCase):
     def test_portable_example(self):
         example = hybrid.ROOT / "offering.example.json"
         catalog = hybrid.offering({"offering_file": str(example)})
-        self.assertEqual(catalog, {"qwen4-35b-a3b-nvfp4": [65536, 106496, 135168, 262144]})
+        self.assertEqual(catalog, {
+            "atomicchat-qwen4-35b-a3b-uncensored-iq4-xs": [65536, 106496, 135168, 262144],
+            "qwen4-35b-a3b-nvfp4": [65536, 106496, 135168, 262144],
+        })
 
     def test_refresh_after_alias_and_context_switch(self):
         self.settings.write_text(json.dumps(dict(hybrid.load(self.settings), batch_model="old")))
