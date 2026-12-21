@@ -1,0 +1,67 @@
+# OpenCode with Qwen4 and Astra (Qybrid)
+
+Qybrid is the local-first mirror of the Hybrid setup: the local Qwen4 model is the
+primary agent; the scout/worker/verifier/gmail/unsubscribe subagents stay local; a new
+`expert` subagent pinned to `@PRIMARY@` is consulted for difficult
+design decisions. Hybrid remains the default agent — Qybrid is opt-in via `/qybrid` or
+session agent selection.
+
+## Finish setup
+
+Start Basalt on the configured LAN host and make sure it serves the Qwen model at
+`@ENDPOINT@`. In macOS Terminal, run
+
+```sh
+python3 ~/.config/opencode/qybrid-setup.py
+```
+
+The script checks the ChatGPT credential method, reloads OpenCode, verifies the
+qybrid/expert agents are registered and both models are in the catalog, then runs two
+probes in a dedicated workspace at `~/.local/state/opencode/qybrid-check` with
+synthetic data: a Qybrid primary-route check, and an expert-consultation fixture (the
+expert must read `fixture.txt` and report the answer; the database is checked for
+routing — Qybrid on Basalt, expert on Astra with the medium variant). It changes no
+defaults. Allow time for Qwen to load and for the Astra round-trip. Keep that
+directory available for future service reloads. Setup log lines are appended to
+`~/projects/qybrid/qybrid-implementation-log.md`.
+
+## Everyday use
+
+| Example | What happens |
+|---|---|
+| `/qybrid Find why this test fails and fix it` | Qwen plans, assigns bounded tasks to the local subagents, consults the expert on hard decisions and verifies the result. |
+| `/expert How should the retarget adapter map deform targets?` | The Astra expert answers directly (read-only consultation; reports back to the current agent). |
+| `/local Explain the code in src/main.py` | Qwen responds directly, no delegation. |
+| `/hybrid Find why this test fails and fix it` | Unchanged: Astra plans, Qwen executes. |
+
+The expert is advisory: read/glob/grep only, fresh context per consultation, no edits
+or shell. It recommends; the local primary owns the decision, the work and the
+verification. Consult it for difficult architecture, cross-cutting design choices or
+after two failed attempts — not for work a scout/worker/verifier can settle. The brief
+is the whole interface: goal, paths, constraints, what was tried, the exact decision.
+
+## Privacy and limits
+
+A Qybrid session runs on Basalt. The expert sees only what the local agent puts in the
+brief plus whatever files it reads itself and its own tool output — those reach
+ChatGPT. Keep private data out of the brief unless the consultation requires it. The
+expert's permissions carry the same blocklist as the local agents (`.env`, `.git`,
+`opencode.json`, `service.json`, `opencode.db`, `.ssh`, `.aws`, codex auth,
+hybrid-backups) and no Gmail tools. Start a fresh Qybrid session for local-first work
+and check the model. The batch runner is unchanged and Basalt-direct.
+
+## Check the runner offline
+
+```sh
+skill="$HOME/.config/opencode/skills/hybrid-orchestration"
+python3 -m unittest discover -s "$skill/tests" -v
+python3 "$skill/runner.py" --manifest "$skill/examples/classify.json" \
+  --input "$skill/examples/items.jsonl" --output-dir "$(mktemp -d)" --dry-run
+```
+
+## Rollback
+
+No defaults were flipped. To remove the Qybrid files, move `agents/qybrid.md`,
+`agents/expert.md`, `commands/qybrid.md`, `commands/expert.md`, `QYBRID.md` and
+`qybrid-setup.py` out of the OpenCode configuration directory and run
+`opencode reload`.

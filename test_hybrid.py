@@ -48,6 +48,10 @@ class InstallerTests(unittest.TestCase):
             text = (self.target / f"{name}.md").read_text()
             self.assertIn('model: "openai/gpt-6.3-astra#medium"', text)
         self.assertIn('model: "edge/test"', (self.target / "commands/qybrid.md").read_text())
+        script = (self.target / "qybrid-setup.py").read_text()
+        self.assertIn('QWEN = "edge/test"', script)
+        self.assertIn('PRIMARY = "openai/gpt-6.3-astra#medium"', script)
+        self.assertTrue((self.target / "QYBRID.md").is_file())
         self.run_cli()
         self.assertFalse((self.target.parent / "hybrid-backups").exists())
 
@@ -86,6 +90,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(primary.read_bytes(), original)
         self.assertEqual(expert.read_bytes(), expert_original)
         self.assertIn(b'model: "openai/gpt-6.3-astra#medium"', expert.read_bytes())
+        self.assertIn(b'QWEN = "edge/test"', (self.target / "qybrid-setup.py").read_bytes())
         self.assertIn(b'edge/next#medium"', worker.read_bytes())
         self.assertTrue(worker.read_bytes().endswith(note))
         for name in ("agents/local", "agents/scout", "agents/verifier", "agents/gmail",

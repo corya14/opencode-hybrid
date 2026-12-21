@@ -112,7 +112,11 @@ model — for difficult decisions. It ships from `templates/` like everything el
 `commands/qybrid.md` carry `model: "@LOCAL@"` and follow the refresh retarget rule;
 `agents/expert.md` and `commands/expert.md` carry `model: "@PRIMARY@"` and are
 preserved across refreshes like `hybrid.md`. The expert is read-only and advisory;
-`default_agent` stays `hybrid` — Qybrid is opt-in per session.
+`default_agent` stays `hybrid` — Qybrid is opt-in per session. `QYBRID.md` and
+`qybrid-setup.py` ship as templates at the config root (usage doc + routing probe;
+the probe derives the expert's expected model and variant from the `primary` pin).
+Refresh preserves both — they sit outside the agents/commands retarget rule; a
+profile switch needs a full installer run to refresh the probe's local constant.
 
 ## Tests
 

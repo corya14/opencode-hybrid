@@ -311,6 +311,12 @@ cloud model. `/qybrid <task>` and `/expert <question>` are the entry points;
   (`model: "@PRIMARY@"`) like `hybrid.md`: the expert stays on Astra across
   refreshes. It is read-only (read/glob/grep) and advisory — it recommends, the
   local agent owns the decision and the verification.
+- `QYBRID.md` and `qybrid-setup.py` ship at the config root: the usage/privacy doc
+  and the routing probe. The probe derives the expert's expected provider/model and
+  variant from the `primary` pin and probes both routes against the live service.
+  A refresh preserves both (they sit outside the agents/commands retarget rule) —
+  re-run the full installer after a profile switch to refresh the probe's local
+  constant.
 - The batch runner is unchanged and still Basalt-direct; Qybrid adds no engine
   logic. The `hybrid-orchestration` skill applies to Qybrid sessions as-is.
 
@@ -344,5 +350,7 @@ install.sh / install.ps1  Thin wrappers around hybrid.py
 update.py              Review-then-apply update flow via local hybrid-update agent
 templates/agents/      Agent definitions (hybrid, qybrid, expert, worker, verifier, scout, local, …)
 templates/commands/    Slash commands (hybrid, qybrid, expert, local, batch, scout, review-hybrid)
+templates/QYBRID.md    Config-root Qybrid usage/privacy doc (installed as QYBRID.md)
+templates/qybrid-setup.py  Config-root Qybrid routing probe (installed as qybrid-setup.py)
 templates/skills/      hybrid-orchestration skill + runner
 ```
