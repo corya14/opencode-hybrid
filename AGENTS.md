@@ -103,6 +103,17 @@ change one side only together with the other.
   top-level `model`, agent customizations, variants and paths are
   preserved; missing templates are created; nothing is deleted or pruned.
 
+## Qybrid
+
+Qybrid is the local-first mirror of the setup: `agents/qybrid.md` runs the local
+model as primary and consults `agents/expert.md` — pinned to `primary`, the cloud
+model — for difficult decisions. It ships from `templates/` like everything else;
+`hybrid.py` carries no Qybrid-specific logic. Sync contract: `agents/qybrid.md` and
+`commands/qybrid.md` carry `model: "@LOCAL@"` and follow the refresh retarget rule;
+`agents/expert.md` and `commands/expert.md` carry `model: "@PRIMARY@"` and are
+preserved across refreshes like `hybrid.md`. The expert is read-only and advisory;
+`default_agent` stays `hybrid` — Qybrid is opt-in per session.
+
 ## Tests
 
 From the repo root (Windows: `py -3`):

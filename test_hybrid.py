@@ -41,9 +41,13 @@ class InstallerTests(unittest.TestCase):
         self.run_cli("--dry-run")
         self.assertFalse(self.target.exists())
         self.run_cli()
-        for name, suffix in [("worker", ""), ("verifier", "#high"), ("local", "")]:
+        for name, suffix in [("worker", ""), ("verifier", "#high"), ("local", ""), ("qybrid", "")]:
             text = (self.target / "agents" / (name + ".md")).read_text()
             self.assertIn(f'model: "edge/test{suffix}"', text)
+        for name in ("agents/expert", "commands/expert"):
+            text = (self.target / f"{name}.md").read_text()
+            self.assertIn('model: "openai/gpt-6.3-astra#medium"', text)
+        self.assertIn('model: "edge/test"', (self.target / "commands/qybrid.md").read_text())
         self.run_cli()
         self.assertFalse((self.target.parent / "hybrid-backups").exists())
 
@@ -69,6 +73,9 @@ class InstallerTests(unittest.TestCase):
         primary = self.target / "agents/hybrid.md"
         original = primary.read_bytes() + b"custom primary\n"
         primary.write_bytes(original)
+        expert = self.target / "agents/expert.md"
+        expert_original = expert.read_bytes() + b"custom expert note\n"
+        expert.write_bytes(expert_original)
         self.file.write_text(json.dumps({"version": 1, "models": [
             {"id": "next", "contexts": [65536, 135168]}]}))
         self.response.read.return_value = json.dumps({"data": [
@@ -77,10 +84,13 @@ class InstallerTests(unittest.TestCase):
         self.run_cli(*args)
         self.assertEqual(self.settings.read_bytes(), machine)
         self.assertEqual(primary.read_bytes(), original)
+        self.assertEqual(expert.read_bytes(), expert_original)
+        self.assertIn(b'model: "openai/gpt-6.3-astra#medium"', expert.read_bytes())
         self.assertIn(b'edge/next#medium"', worker.read_bytes())
         self.assertTrue(worker.read_bytes().endswith(note))
         for name in ("agents/local", "agents/scout", "agents/verifier", "agents/gmail",
-                     "agents/unsubscribe", "agents/hybrid-update", "commands/local", "commands/scout"):
+                     "agents/unsubscribe", "agents/hybrid-update", "agents/qybrid",
+                     "commands/local", "commands/scout", "commands/qybrid"):
             data = (self.target / f"{name}.md").read_bytes()
             self.assertIn(b'model: "edge/next', data)
             self.assertNotIn(b"edge/test", data)

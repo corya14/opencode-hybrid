@@ -297,6 +297,23 @@ already run the **upgraded bapepper wrapper** — the structured
 possible; a legacy server cannot confirm a load, so the client reports
 the partial failure instead of refreshing.
 
+## 6. Qybrid — the local-first mirror
+
+The same templates ship a second primary agent, `qybrid`: the local model plans,
+delegates to the same scout/worker/verifier subagents, and consults a new `expert`
+subagent for difficult decisions instead of running everything through the primary
+cloud model. `/qybrid <task>` and `/expert <question>` are the entry points;
+`default_agent` is untouched — Qybrid is opt-in per session.
+
+- `agents/qybrid.md` and `commands/qybrid.md` pin the local model like the other
+  local agents (`model: "@LOCAL@"`): a refresh retargets them with everything else.
+- `agents/expert.md` and `commands/expert.md` pin the primary model
+  (`model: "@PRIMARY@"`) like `hybrid.md`: the expert stays on Astra across
+  refreshes. It is read-only (read/glob/grep) and advisory — it recommends, the
+  local agent owns the decision and the verification.
+- The batch runner is unchanged and still Basalt-direct; Qybrid adds no engine
+  logic. The `hybrid-orchestration` skill applies to Qybrid sessions as-is.
+
 ## Scope and privacy
 
 - No credentials are stored by this repo; OpenCode auth and any MCP servers
@@ -307,6 +324,11 @@ the partial failure instead of refreshing.
 - The optional Gmail and unsubscribe agents assume separately configured
   Gmail and unsubscribe MCPs; nothing here bundles or provisions external
   services.
+- In a Qybrid session the local agent decides what leaves the machine: the
+  expert subagent is pinned to the primary model and sees only the
+  consultation brief plus whatever files it reads itself and its own tool
+  output — not the whole session. Keep private data out of the brief unless
+  the consultation requires it (section 6).
 - Templates under `templates/` (agents, commands, skills) are the source of
   truth for sharing this setup. Never commit local settings (`machine.json`,
   generated `opencode.json*`, `service.json`) or `hybrid-backups/` — they are
@@ -320,7 +342,7 @@ offering.example.json  Example version 1 model offering — offering.json is git
 AGENTS.md              Repo-level maintainer contract for coding agents — never installed
 install.sh / install.ps1  Thin wrappers around hybrid.py
 update.py              Review-then-apply update flow via local hybrid-update agent
-templates/agents/      Agent definitions (hybrid, worker, verifier, scout, local, …)
-templates/commands/    Slash commands (hybrid, local, batch, scout, review-hybrid)
+templates/agents/      Agent definitions (hybrid, qybrid, expert, worker, verifier, scout, local, …)
+templates/commands/    Slash commands (hybrid, qybrid, expert, local, batch, scout, review-hybrid)
 templates/skills/      hybrid-orchestration skill + runner
 ```
