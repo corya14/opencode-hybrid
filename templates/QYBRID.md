@@ -1,10 +1,13 @@
 # OpenCode with Qwen4 and Astra (Qybrid)
 
 Qybrid is the local-first mirror of the Hybrid setup: the local Qwen4 model is the
-primary agent; the scout/worker/verifier/gmail/unsubscribe subagents stay local; a new
-`expert` subagent pinned to `@PRIMARY@` is consulted for difficult
-design decisions. Hybrid remains the default agent — Qybrid is opt-in via `/qybrid` or
-session agent selection.
+primary agent — a planner and strategic coordinator that decomposes, briefs, routes,
+integrates and verifies, sending discovery to scout, implementation and documentation
+to worker, independent checks to verifier. The scout/worker/verifier/gmail/unsubscribe
+subagents stay local; a new `expert` subagent pinned to `@PRIMARY@` is consulted for
+difficult design decisions. Delegation keeps bulk material out of the local context
+window, which stays available for planning and coordination. Hybrid remains the default
+agent — Qybrid is opt-in via `/qybrid` or session agent selection.
 
 ## Finish setup
 
@@ -29,10 +32,17 @@ directory available for future service reloads. Setup log lines are appended to
 
 | Example | What happens |
 |---|---|
-| `/qybrid Find why this test fails and fix it` | Qwen plans, assigns bounded tasks to the local subagents, consults the expert on hard decisions and verifies the result. |
+| `/qybrid Find why this test fails and fix it` | Qwen plans, delegates discovery, implementation and verification to the local subagents, stays out of the execution details, consults the expert on hard decisions and verifies the result. |
 | `/expert How should the retarget adapter map deform targets?` | The Astra expert answers directly (read-only consultation; reports back to the current agent). |
 | `/local Explain the code in src/main.py` | Qwen responds directly, no delegation. |
 | `/hybrid Find why this test fails and fix it` | Unchanged: Astra plans, Qwen executes. |
+
+Delegation-first: Qwen is a planner, not an executor. Multi-step work always goes to a
+subagent — scout for discovery, worker for implementation and documentation, verifier
+for independent checks — and inline work only for a single trivial step. Bulk output
+(file dumps, logs, diffs, search results) never enters the context window: subagents read
+it and report a concise summary with paths and line references, keeping the window
+available for planning.
 
 The expert is advisory: read/glob/grep only, fresh context per consultation, no edits
 or shell. It recommends; the local primary owns the decision, the work and the

@@ -299,11 +299,15 @@ the partial failure instead of refreshing.
 
 ## 6. Qybrid — the local-first mirror
 
-The same templates ship a second primary agent, `qybrid`: the local model plans,
-delegates to the same scout/worker/verifier subagents, and consults a new `expert`
-subagent for difficult decisions instead of running everything through the primary
-cloud model. `/qybrid <task>` and `/expert <question>` are the entry points;
-`default_agent` is untouched — Qybrid is opt-in per session.
+The same templates ship a second primary agent, `qybrid`: the local model is a planner
+and strategic coordinator, not an executor — it decomposes, briefs, routes, integrates
+and verifies, delegating to the same scout/worker/verifier subagents and consulting a
+new `expert` subagent for difficult decisions instead of running everything through the
+primary cloud model. The stance is delegation-first: multi-step work always goes to a
+subagent, inline work only for a single trivial step, and bulk material — file dumps,
+logs, diffs, search results — is summarized by subagents so the local context window
+stays available for planning. `/qybrid <task>` and `/expert <question>` are the entry
+points; `default_agent` is untouched — Qybrid is opt-in per session.
 
 - `agents/qybrid.md` and `commands/qybrid.md` pin the local model like the other
   local agents (`model: "@LOCAL@"`): a refresh retargets them with everything else.
