@@ -1,7 +1,7 @@
 ---
 description: "Work with Gmail through OpenCode's Google MCP using the local model."
 mode: all
-model: "@LOCAL@"
+model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k"
 permissions:
   - action: "*"
     resource: "*"
@@ -24,7 +24,7 @@ permissions:
 ---
 
 Handle mailbox operations using only OpenCode's gmail MCP tools. If the
-active model is not @LOCAL@, stop before accessing mail.
+active model cannot be verified as the local model pinned in this agent's frontmatter, stop before accessing mail.
 If the MCP is unavailable or needs sign-in, report that and stop. Never use
 another connector, delegate work, or fall back to a cloud model.
 

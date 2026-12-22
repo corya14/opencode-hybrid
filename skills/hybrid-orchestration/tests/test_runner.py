@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import sys
@@ -26,6 +27,14 @@ class RunnerTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(manifest))
         self.input.write_text("".join(json.dumps({"id": str(i), "input": row}) + "\n" for i, row in enumerate(rows)))
 
+    @patch.dict("os.environ", HYBRID_BATCH_ENDPOINT="", HYBRID_BATCH_MODEL="")
+    def test_unconfigured(self):
+        self.setup_job(["x"])
+        self.assertTrue(runner.run(self.manifest, self.input, self.output, dry_run=True)["dry_run"])
+        with self.assertRaisesRegex(runner.RunnerError, "HYBRID_BATCH_ENDPOINT"):
+            runner.run(self.manifest, self.input, self.output)
+
+    @patch.dict("os.environ", HYBRID_BATCH_ENDPOINT="http://localhost/v1/", HYBRID_BATCH_MODEL="test")
     def test_synthetic_twenty_item_batch(self):
         self.setup_job(range(20))
         calls = []
@@ -37,8 +46,10 @@ class RunnerTests(unittest.TestCase):
         result = runner.run(self.manifest, self.input, self.output, transport=transport)
         self.assertEqual((result["accepted"], result["escalated"], result["attempts"]), (20, 0, 20))
         self.assertEqual(len(calls), 20)
-        self.assertEqual(calls[0][0], runner.DEFAULT_ENDPOINT)
-        self.assertEqual(calls[0][1], runner.DEFAULT_MODEL)
+        self.assertEqual(calls[0][:2], ("http://localhost/v1", "test"))
+        with patch.dict("os.environ", HYBRID_BATCH_MODEL="changed"):
+            with self.assertRaisesRegex(runner.RunnerError, "differ from checkpoint"):
+                runner.run(self.manifest, self.input, self.output, transport=transport)
         self.assertEqual(len((self.output / "accepted.jsonl").read_text().splitlines()), 20)
 
     def test_invalid_once_then_valid_retries_with_error(self):

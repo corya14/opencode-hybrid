@@ -17,10 +17,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_ENDPOINT = "@ENDPOINT@"
-DEFAULT_MODEL = "@BATCH@"
-
-
 class RunnerError(Exception):
     pass
 
@@ -105,7 +101,10 @@ def run(manifest_path: Path, input_path: Path, output_dir: Path, *, dry_run=Fals
     rows = read_jsonl(input_path)
     if output_dir.exists() and any(output_dir.iterdir()) and not (output_dir / "checkpoint.json").exists():
         raise RunnerError(f"output directory is not empty and has no checkpoint: {output_dir}")
-    fingerprint = hashlib.sha256(manifest_path.read_bytes() + b"\0" + input_path.read_bytes()).hexdigest()
+    endpoint = os.environ.get("HYBRID_BATCH_ENDPOINT", "").strip().rstrip("/")
+    model = os.environ.get("HYBRID_BATCH_MODEL", "").strip()
+    route = json.dumps([endpoint, model]).encode()
+    fingerprint = hashlib.sha256(b"\0".join((manifest_path.read_bytes(), input_path.read_bytes(), route))).hexdigest()
     checkpoint_path = output_dir / "checkpoint.json"
     checkpoint = {"fingerprint": fingerprint, "items": {}}
     if checkpoint_path.exists():
@@ -113,7 +112,7 @@ def run(manifest_path: Path, input_path: Path, output_dir: Path, *, dry_run=Fals
         if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get("items"), dict):
             raise RunnerError("invalid checkpoint structure")
         if checkpoint.get("fingerprint") != fingerprint:
-            raise RunnerError("manifest/input differ from checkpoint; choose a fresh output directory")
+            raise RunnerError("job or inference settings differ from checkpoint; choose a fresh output directory")
     prompt = manifest.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise RunnerError("manifest requires a non-empty prompt")
@@ -142,11 +141,8 @@ def run(manifest_path: Path, input_path: Path, output_dir: Path, *, dry_run=Fals
     expect_json = bool(manifest.get("response_format", "json") == "json")
     if manifest.get("response_format", "json") not in ("json", "text"):
         raise RunnerError("response_format must be json or text")
-    if "endpoint" in manifest and manifest["endpoint"] != DEFAULT_ENDPOINT:
-        raise RunnerError(f"endpoint is fixed at {DEFAULT_ENDPOINT}")
-    if "model" in manifest and manifest["model"] != DEFAULT_MODEL:
-        raise RunnerError(f"model is fixed at {DEFAULT_MODEL}")
-    endpoint, model = DEFAULT_ENDPOINT, DEFAULT_MODEL
+    if "endpoint" in manifest or "model" in manifest:
+        raise RunnerError("manifest cannot set endpoint or model")
     timeout = float(manifest.get("timeout_seconds", 120))
     if not math.isfinite(timeout) or timeout <= 0:
         raise RunnerError("timeout_seconds must be positive")
@@ -156,7 +152,7 @@ def run(manifest_path: Path, input_path: Path, output_dir: Path, *, dry_run=Fals
     if dry_run:
         return {"dry_run": True, "items": len(rows), "pending": sum(str(r["id"]) not in checkpoint["items"] for r in rows)}
     if transport is request and (not endpoint or not model):
-        raise RunnerError("Configure a trusted local model and batch endpoint before running jobs.")
+        raise RunnerError("Set HYBRID_BATCH_ENDPOINT and HYBRID_BATCH_MODEL for trusted local inference.")
     if not output_dir.exists():
         output_dir.mkdir(parents=True, mode=0o700)
 

@@ -1,5 +1,5 @@
 ---
-description: "Consult the Astra expert directly"
+description: "Consult the frontier expert directly"
 agent: expert
 subagent: true
 ---

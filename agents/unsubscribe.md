@@ -1,7 +1,7 @@
 ---
 description: "Submit approved unsubscribe tickets locally using the local model."
 mode: subagent
-model: "@LOCAL@"
+model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k"
 permissions:
   - action: "*"
     resource: "*"
