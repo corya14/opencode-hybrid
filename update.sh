@@ -6,11 +6,15 @@ dest=${dest:-"$HOME/.config/opencode"}
 case $dest in '~/'*) dest=$HOME/${dest#*/} ;; esac
 cd "$dest/agents"
 
-frontier=openai/gpt-6.3-astra#medium
+primary=openai/gpt-6.1-sol#medium
+expert=openai/gpt-6.3-astra#medium
 local_model=basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k
-printf 'Frontier model [%s]: ' "$frontier"
+printf 'Primary model (hybrid) [%s]: ' "$primary"
 IFS= read -r answer
-frontier=${answer:-$frontier}
+primary=${answer:-$primary}
+printf 'Expert model [%s]: ' "$expert"
+IFS= read -r answer
+expert=${answer:-$expert}
 printf 'Use GPT-6 Luna (OpenAI) for local agents, including Gmail and unsubscribe? [y/N]: '
 IFS= read -r answer
 case $answer in
@@ -21,7 +25,7 @@ case $answer in
         local_model=${answer:-$local_model}
         ;;
 esac
-for model in "$frontier" "$local_model"; do
+for model in "$primary" "$expert" "$local_model"; do
     printf '%s\n' "$model" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:/-]+(#[a-zA-Z0-9_.-]+)?$' ||
         { echo 'Expected provider/model or provider/model#variant' >&2; exit 1; }
 done
@@ -31,7 +35,8 @@ for agent in hybrid expert local qybrid scout worker verifier gmail unsubscribe;
     [ -f "$file" ] && [ ! -L "$file" ] || continue
     model=$local_model
     case $agent in
-        hybrid|expert) model=$frontier ;;
+        hybrid) model=$primary ;;
+        expert) model=$expert ;;
         worker|verifier) case $model in *'#'*) ;; *) model=$model#high ;; esac ;;
     esac
     line=$(LC_ALL=C awk '

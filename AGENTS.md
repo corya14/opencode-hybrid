@@ -18,7 +18,7 @@ installed into an OpenCode config.
   `templates/` tree and no `@TOKEN@` substitution — the root files are the
   shipped files, pins included.
 - `baseline.json` is the config source: `$schema`, `default_agent: "hybrid"`,
-  the default model `openai/gpt-6.3-astra`, the `basalt` provider (six Qwen4
+  the default model `openai/gpt-6.1-sol`, the `basalt` provider (six Qwen4
   variants — `qwen4-35b-a3b-nvfp4` and `atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4`
   at 64k/128k/256k contexts — with `baseURL` from `{env:OPENAI_API_URL}`),
   the `gmail` (remote, OAuth) and `unsubscribe` (local `unsubscribe.py`) MCP
@@ -57,22 +57,38 @@ installed into an OpenCode config.
 ## Update contract
 
 - `update.sh` / `update.ps1` prompt for the same config directory, then for
-  the frontier and local model IDs — the values below are the defaults when
+  the primary and expert model IDs — the values below are the defaults when
   Enter is pressed — and rewrite the `model:` lines of the installed agents:
-  - `hybrid`, `expert` → `openai/gpt-6.3-astra#medium`
-  - every other shipped agent →
+  - `hybrid` → the entered primary model, default
+    `openai/gpt-6.1-sol#medium`
+  - `expert` → the entered expert model, default
+    `openai/gpt-6.3-astra#medium`
+  - every other shipped agent → the entered local model, default
     `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`
   - `worker`, `verifier` → the entered local model with `#high`, unless it
     already contains a `#variant`
-- Right after the frontier prompt, the updaters ask: `Use GPT-6 Luna (OpenAI)
-  for local agents, including Gmail and unsubscribe? [y/N]`. Yes pins every
-  local agent — including `gmail` and `unsubscribe` — to `openai/gpt-6-luna`
-  and skips the local model prompt; the default No retains prior behavior and
-  prompts for the local model. The `#high` rule is unchanged.
+- Right after the expert prompt, the updaters ask: `Use GPT-6 Luna (OpenAI)
+  for local agents, including Gmail and unsubscribe? [y/N]`. Yes re-pins
+  every local agent — including `gmail` and `unsubscribe` — to
+  `openai/gpt-6-luna` and skips the local model prompt; the default No
+  retains prior behavior and prompts for the local model. The `#high` rule
+  is unchanged. Luna is cloud inference for the normally-local agents, so
+  yes moves them to OpenAI-hosted models. That is a pin, not a runtime
+  authorization: the `gmail` agent's own policy requires the active model to
+  verify as the local model pinned in its frontmatter and stops before
+  accessing mail otherwise — keep pinning and runtime policies distinct when
+  editing either; a Luna pin does not imply Gmail will operate on the cloud.
 - Only the model lines of already-installed agent files are touched — no
   other content, and no agent is created. Missing files, symlinks and files
   without exactly one frontmatter `model:` line are skipped. A plain
   reinstall resets the pins to the repo baseline.
+- The updaters only re-pin. The workflow itself — expert-first planning,
+  verifier checks, reconsult rules — lives in the agent file bodies, so an
+  existing install needs the refreshed `hybrid` and `expert` agent files for
+  the workflow. No destructive reinstall required: back up the installed
+  `agents/` directory, copy the repo's `agents/hybrid.md` and
+  `agents/expert.md` into it, then re-pin with the updaters if the target
+  uses non-default models.
 
 ## Ownership and pins
 
@@ -82,12 +98,24 @@ installed into an OpenCode config.
 - The target's `opencode.json` is native/private once the user adds
   providers, MCPs, `instructions` or `agents` blocks: install overwrites it,
   so anything native is re-added or restored from the user's backup.
-- Pins as shipped: `hybrid`/`expert` frontier; `qybrid`, `local` (any platform
-  variant), `scout`, `gmail`, `unsubscribe` local; `worker`/`verifier` local
-  with `#high`. Modes: `hybrid`/`qybrid` primary; `local` and `gmail` all;
-  the rest subagents. The baseline's top-level `model` is
-  `openai/gpt-6.3-astra` — the restored Astra default for anything no agent
-  pin covers.
+- Pins as shipped: `hybrid` primary — `openai/gpt-6.1-sol#medium`; `expert` —
+  `openai/gpt-6.3-astra#medium`; `qybrid`, `local` (any platform variant),
+  `scout`, `gmail`, `unsubscribe` local; `worker`/`verifier` local with
+  `#high`. Modes: `hybrid`/`qybrid` primary; `local` and `gmail` all; the
+  rest subagents. The baseline's top-level `model` is `openai/gpt-6.1-sol` —
+  the default for anything no agent pin covers.
+- The workflow the pins serve: `hybrid` owns orchestration and final review;
+  the expert gives the mandatory initial plan and acceptance criteria for
+  substantive engineering tasks — trivial tasks are exempt — and is
+  reconsulted on plan drift or new architecture, after two failed attempts,
+  or on contradictory or inconclusive checks; high-risk changes (security,
+  permissions, privacy or potential data loss) get an independent final
+  review in a fresh expert context; `verifier` (local `#high`) runs the
+  independent checks. Mail, local documentation and private batch work never
+  reach the expert at any stage, including retries and final review:
+  every consultation is a sanitized brief covering only the separable
+  engineering decision. Qybrid is unchanged: the local model coordinates
+  and consults the expert on hard decisions.
 
 ## Runner contract
 
@@ -137,7 +165,15 @@ the install/update scripts follow the same rules.
   and the unsubscribe MCP needs `unsubscribe.py` executable on OpenCode's
   PATH. Nothing here bundles or provisions the external services.
 - In a Qybrid session the local agent decides what leaves the machine: the
-  expert subagent is pinned to the frontier model and sees only the
+  expert subagent is pinned to the cloud expert model and sees only the
   consultation brief plus whatever files it reads itself and its own tool
-  output — not the whole session. Keep private data out of the brief unless
-  the consultation requires it.
+  output — not the whole session. Keep private data out of the brief: every
+  consultation is sanitized to the separable engineering decision, and mail,
+  local documentation and private batch work never reach the expert at any
+  stage. The same holds in the hybrid workflow.
+- Luna is cloud inference for the normally-local agents: the updater's Luna
+  option re-pins their `model:` lines, `gmail` and `unsubscribe` included.
+  Pinning is not runtime authorization — the `gmail` agent stops before
+  accessing mail unless the active model verifies as the local model pinned
+  in its frontmatter — so a Luna pin does not by itself put Gmail operations
+  on the cloud.
