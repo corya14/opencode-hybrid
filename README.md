@@ -68,7 +68,8 @@ baseline does not carry.
   agents/              hybrid, qybrid, expert, worker, verifier, scout,
                        local (the platform variant), gmail, unsubscribe
   commands/            hybrid, qybrid, expert, local, batch, scout, review-hybrid
-  skills/              hybrid-orchestration — SKILL.md, runner.py, tests/, examples/
+  skills/              complain, hybrid-orchestration — SKILL.md per skill;
+                       hybrid-orchestration adds runner.py, tests/, examples/
 ```
 
 ## Runtime environment
@@ -150,6 +151,23 @@ its tests:
 - The primary model may read only `astra-report.json` — aggregate counts and
   opaque IDs, never raw inputs, accepted outputs or exception rows.
 
+## 5. Filing complaints — `@complain`
+
+`skills/complain/` is an OpenCode V2 skill, invoked with `@complain` in a
+prompt — **not** a slash command. It files a complaint — a bug report or a
+desired change — against a project hosted on GitHub.
+
+- **Offer, not consent:** venting ("I don't like this") may prompt the skill
+  to offer to file; the offer is not consent. Filing requires an explicit
+  request or approval.
+- **Target:** the GitHub repository is discovered from the local git remote.
+- **Submission:** the GitHub CLI (`gh`), authenticated per machine with
+  `gh auth login` (Windows: `winget install --id GitHub.cli -e`). Without
+  `gh`, the skill writes the complaint as a draft and hands you a manual
+  link when the target is known.
+- No secrets: the complaint text is the payload. The skill does not require
+  credentials in the shared configuration.
+
 ## Scope and privacy
 
 - No credentials are stored by this repo. The baseline ships provider and
@@ -181,6 +199,7 @@ update.sh  / update.ps1  Same prompt; re-pin the installed agents' model lines
 agents/                  hybrid, qybrid, expert, worker, verifier, scout, gmail,
                          unsubscribe, local-mac.md, local-lin.md, local-win.md
 commands/                hybrid, qybrid, expert, local, batch, scout, review-hybrid
-skills/                  hybrid-orchestration (SKILL.md, runner.py, tests/, examples/)
+skills/                  complain, hybrid-orchestration (SKILL.md each;
+                         hybrid-orchestration adds runner.py, tests/, examples/)
 AGENTS.md                Maintainer contract for coding agents — never installed
 ```
