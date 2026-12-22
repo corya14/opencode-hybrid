@@ -4,6 +4,13 @@ Repo-level contract for coding agents and maintainers. This file is guidance
 for working on this repository — it is **not** a template and is never
 installed into an OpenCode config.
 
+## Commits and pushes
+
+- Commit and push small, verified, focused changes as you go — no separate
+  request needed unless instructed otherwise. Keep unrelated edits out of the
+  commit, push normally (no force), and revert if a push turns out to be
+  wrong.
+
 ## Repo shape
 
 - The repo root **is** the shipped baseline: `agents/`, `commands/`,
@@ -57,6 +64,11 @@ installed into an OpenCode config.
     `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`
   - `worker`, `verifier` → the entered local model with `#high`, unless it
     already contains a `#variant`
+- Right after the frontier prompt, the updaters ask: `Use GPT-6 Luna (OpenAI)
+  for local agents, including Gmail and unsubscribe? [y/N]`. Yes pins every
+  local agent — including `gmail` and `unsubscribe` — to `openai/gpt-6-luna`
+  and skips the local model prompt; the default No retains prior behavior and
+  prompts for the local model. The `#high` rule is unchanged.
 - Only the model lines of already-installed agent files are touched — no
   other content, and no agent is created. Missing files, symlinks and files
   without exactly one frontmatter `model:` line are skipped. A plain

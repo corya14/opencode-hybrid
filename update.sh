@@ -11,9 +11,16 @@ local_model=basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k
 printf 'Frontier model [%s]: ' "$frontier"
 IFS= read -r answer
 frontier=${answer:-$frontier}
-printf 'Local model [%s]: ' "$local_model"
+printf 'Use GPT-6 Luna (OpenAI) for local agents, including Gmail and unsubscribe? [y/N]: '
 IFS= read -r answer
-local_model=${answer:-$local_model}
+case $answer in
+    [Yy]|[Yy][Ee][Ss]) local_model=openai/gpt-6-luna ;;
+    *)
+        printf 'Local model [%s]: ' "$local_model"
+        IFS= read -r answer
+        local_model=${answer:-$local_model}
+        ;;
+esac
 for model in "$frontier" "$local_model"; do
     printf '%s\n' "$model" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:/-]+(#[a-zA-Z0-9_.-]+)?$' ||
         { echo 'Expected provider/model or provider/model#variant' >&2; exit 1; }

@@ -6,8 +6,13 @@ $agents = (Resolve-Path -LiteralPath (Join-Path $dest 'agents')).ProviderPath
 
 $frontier = Read-Host 'Frontier model [openai/gpt-6.3-astra#medium]'
 if (!$frontier) { $frontier = 'openai/gpt-6.3-astra#medium' }
-$localModel = Read-Host 'Local model [basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k]'
-if (!$localModel) { $localModel = 'basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k' }
+$useLuna = Read-Host 'Use GPT-6 Luna (OpenAI) for local agents, including Gmail and unsubscribe? [y/N]'
+if ($useLuna -in 'y','yes') {
+    $localModel = 'openai/gpt-6-luna'
+} else {
+    $localModel = Read-Host 'Local model [basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k]'
+    if (!$localModel) { $localModel = 'basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k' }
+}
 foreach ($model in $frontier, $localModel) {
     if ($model -notmatch '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:/-]+(#[a-zA-Z0-9_.-]+)?$') {
         throw 'Expected provider/model or provider/model#variant'
