@@ -84,11 +84,11 @@ installed into an OpenCode config.
   reinstall resets the pins to the repo baseline.
 - The updaters only re-pin. The workflow itself — expert-first planning,
   verifier checks, reconsult rules — lives in the agent file bodies, so an
-  existing install needs the refreshed `hybrid` and `expert` agent files for
-  the workflow. No destructive reinstall required: back up the installed
-  `agents/` directory, copy the repo's `agents/hybrid.md` and
-  `agents/expert.md` into it, then re-pin with the updaters if the target
-  uses non-default models.
+  existing install needs the refreshed `hybrid`, `qybrid` and `expert` agent
+  files for the workflow. No destructive reinstall required: back up the
+  installed `agents/` directory, copy the repo's `agents/hybrid.md`,
+  `agents/qybrid.md` and `agents/expert.md` into it, then re-pin with the
+  updaters if the target uses non-default models.
 
 ## Ownership and pins
 
@@ -114,8 +114,11 @@ installed into an OpenCode config.
   independent checks. Mail, local documentation and private batch work never
   reach the expert at any stage, including retries and final review:
   every consultation is a sanitized brief covering only the separable
-  engineering decision. Qybrid is unchanged: the local model coordinates
-  and consults the expert on hard decisions.
+  engineering decision. Qybrid runs the identical workflow with the local
+  primary pin by default: the local lead owns decisions, delegation and
+  final review, and the same mandatory expert plan — with its exclusions
+  (mail, local documentation, private batch work) and escalation rules —
+  applies; it is no longer optional or limited to hard decisions.
 
 ## Runner contract
 

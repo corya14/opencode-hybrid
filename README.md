@@ -126,11 +126,11 @@ Only the `model:` lines of already-installed agent files are touched — no
 other content changes, and no agent is created. A plain reinstall resets
 them to the repo baseline. The updaters only re-pin: the refreshed workflow
 bodies — expert-first planning, verifier checks, reconsult rules — ship in
-the agent files, so an existing install needs the refreshed `hybrid` and
-`expert` agent files for the workflow. No destructive reinstall required:
-back up the installed `agents/` directory, copy the repo's
-`agents/hybrid.md` and `agents/expert.md` into it, then re-pin with the
-updaters if the target uses non-default models.
+the agent files, so an existing install needs the refreshed `hybrid`,
+`qybrid` and `expert` agent files for the workflow. No destructive reinstall
+required: back up the installed `agents/` directory, copy the repo's
+`agents/hybrid.md`, `agents/qybrid.md` and `agents/expert.md` into it, then
+re-pin with the updaters if the target uses non-default models.
 
 ## 3. Roles
 
@@ -141,7 +141,7 @@ and "local" means `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`.
 | Entry point | Agent | Model |
 | --- | --- | --- |
 | default, `/hybrid` | `hybrid` — cloud orchestrator: decomposition, delegation, integration and final review | primary |
-| `/qybrid` | `qybrid` — local planner and strategic coordinator; delegation-first, consults the expert on hard decisions | local |
+| `/qybrid` | `qybrid` — local planner and strategic coordinator; the same workflow as `hybrid` with the local model as primary lead | local |
 | `/expert`, `/scout` | `expert` — read-only advisor: initial plan, hard decisions, independent review; `scout` — read-only local discovery | expert; local |
 | `/local` | `local` — the local model directly, no delegation | local |
 | `/batch` | `hybrid` + the hybrid-orchestration skill | local inference |
@@ -150,8 +150,10 @@ and "local" means `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`.
 
 `default_agent` stays `hybrid`, and the baseline's top-level `model` is
 `openai/gpt-6.1-sol` — the default for anything no agent pin covers. Qybrid
-is opt-in per session and unchanged: the local model coordinates, the expert
-advises.
+is opt-in per session and runs the identical workflow with the local primary
+pin by default: the local lead owns decisions, delegation and final review,
+and the same mandatory sanitized expert plan — with its exclusions and
+escalation rules — applies to substantive engineering tasks.
 
 The hybrid workflow: `hybrid` (primary) owns decomposition, delegation,
 integration and final review. Each substantive engineering task starts with
