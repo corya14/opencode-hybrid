@@ -55,6 +55,26 @@ class InstallerTests(unittest.TestCase):
         self.run_cli()
         self.assertFalse((self.target.parent / "hybrid-backups").exists())
 
+    def test_no_dashboard(self):
+        script = self.root / "ensure.py"
+        script.touch()
+        self.settings.write_text(json.dumps(dict(hybrid.load(self.settings), dashboard_script=str(script))))
+        agents = [self.target / f"agents/{name}.md" for name in ("hybrid", "qybrid")]
+        self.run_cli()
+        for agent in agents:
+            self.assertIn("HybridEye:", agent.read_text())
+
+        script.unlink()
+        self.settings.write_text(json.dumps(dict(hybrid.load(self.settings), dashboard_url="invalid")))
+        before = self.settings.read_bytes()
+        self.run_cli("--no-dashboard", "--dry-run", assist=True)
+        for agent in agents:
+            self.assertIn("HybridEye:", agent.read_text())
+        self.run_cli("--no-dashboard")
+        for agent in agents:
+            self.assertNotIn("HybridEye", agent.read_text())
+        self.assertEqual(self.settings.read_bytes(), before)
+
     def test_portable_example(self):
         example = hybrid.ROOT / "offering.example.json"
         catalog = hybrid.offering({"offering_file": str(example)})

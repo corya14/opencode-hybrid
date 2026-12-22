@@ -25,13 +25,16 @@ def load(path):
     return value
 
 
-def settings(path):
+def settings(path, *, no_dashboard=False):
     defaults = load(ROOT / "machine.example.json")
     overrides = load(path)
     overrides.pop("basalt_contexts", None)  # Legacy lists never substitute for discovery.
     if overrides.keys() - defaults.keys():
         raise ValueError("Unknown machine settings: " + ", ".join(overrides.keys() - defaults.keys()))
     s = defaults | overrides
+    if no_dashboard:
+        s["dashboard_script"] = ""
+        s["dashboard_url"] = ""
     for key, value in s.items():
         if key != "limits" and (not isinstance(value, str) or not value.isprintable()):
             raise ValueError(f"Invalid {key}")
@@ -363,14 +366,17 @@ def main(assist=False):
     parser.add_argument("--config-dir")
     parser.add_argument("--offering", type=Path, help="Read a version 1 JSON offering instead of bapepper")
     parser.add_argument("--dry-run", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--no-dashboard", action="store_true",
+                      help="Omit HybridEye startup instructions for this run")
     if not assist:
-        parser.add_argument("--refresh-loaded", nargs=2, metavar=("ALIAS", "CONTEXT"),
-                            help="Refresh local bindings after a confirmed bapepper load")
+        mode.add_argument("--refresh-loaded", nargs=2, metavar=("ALIAS", "CONTEXT"),
+                          help="Refresh local bindings after a confirmed bapepper load")
         parser.add_argument("--allow-endpoint-change", action="store_true",
                             help="Allow replacing an existing provider's base URL")
     args = parser.parse_args()
     try:
-        s = settings(args.settings.expanduser())
+        s = settings(args.settings.expanduser(), no_dashboard=args.no_dashboard)
         if args.offering:
             s["offering_file"] = str(args.offering.expanduser().resolve())
         default = (Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode").resolve()

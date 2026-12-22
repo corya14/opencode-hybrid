@@ -92,6 +92,10 @@ Options:
 - `--config-dir PATH` — target a specific OpenCode config directory
 - `--offering PATH` — read the version 1 offering JSON from PATH instead of
   running the bapepper client (overrides `offering_file`); see section 4
+- `--no-dashboard` — skip HybridEye for that run: the dashboard is treated
+  as disabled and `machine.json` stays unchanged. Per-run only — for a
+  persistent headless install (e.g. Ubuntu) leave `dashboard_script` empty
+  instead, the `machine.example.json` default. `update.py` accepts it too.
 - `--refresh-loaded ALIAS CONTEXT` — adopt the profile bapepper just
   confirmed into the existing install: the live-verified alias/context
   supersede the `model` pins for this run and the local bindings are
