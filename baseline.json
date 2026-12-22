@@ -1,6 +1,63 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "hybrid",
+  "model": "openai/gpt-6.3-astra",
+  "providers": {
+    "basalt": {
+      "name": "Basalt",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "{env:OPENAI_API_URL}"
+      },
+      "models": {
+        "qwen4-35b-a3b-nvfp4-64k": {
+          "name": "Qwen4 35B (Basalt) · 64k",
+          "limit": { "output": 32768, "context": 65536, "input": 65536 }
+        },
+        "qwen4-35b-a3b-nvfp4-128k": {
+          "name": "Qwen4 35B (Basalt) · 128k",
+          "limit": { "output": 32768, "context": 131072, "input": 131072 }
+        },
+        "qwen4-35b-a3b-nvfp4-256k": {
+          "name": "Qwen4 35B (Basalt) · 256k",
+          "limit": { "output": 32768, "context": 262144, "input": 262144 }
+        },
+        "atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-64k": {
+          "name": "atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4 · 64k",
+          "limit": { "output": 32768, "context": 65536, "input": 65536 }
+        },
+        "atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-128k": {
+          "name": "atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4 · 128k",
+          "limit": { "output": 32768, "context": 131072, "input": 131072 }
+        },
+        "atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k": {
+          "name": "atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4 · 256k",
+          "limit": { "output": 32768, "context": 262144, "input": 262144 }
+        }
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "gmail": {
+        "type": "remote",
+        "url": "https://gmailmcp.googleapis.com/mcp/v1",
+        "oauth": {
+          "client_id": "{env:GMAIL_MCP_CLIENT_ID}",
+          "client_secret": "{env:GMAIL_MCP_CLIENT_SECRET}",
+          "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.labels https://www.googleapis.com/auth/gmail.modify",
+          "callback_port": 19876,
+          "redirect_uri": "http://127.0.0.1:19876/callback"
+        }
+      },
+      "unsubscribe": {
+        "type": "local",
+        "command": ["unsubscribe.py"],
+        "protocol": "legacy",
+        "codemode": false
+      }
+    }
+  },
   "permissions": [
     { "action": "unsubscribe_*", "resource": "*", "effect": "deny" }
   ]

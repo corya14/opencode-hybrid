@@ -8,6 +8,9 @@ case $(uname -s) in
     *) echo "Unsupported host OS" >&2; exit 1 ;;
 esac
 
+if ! command -v unsubscribe.py >/dev/null 2>&1; then
+    echo 'Warning: unsubscribe.py is not executable on PATH. The unsubscribe MCP will be unavailable.' >&2
+fi
 echo "This overwrites opencode.json and matching files. Back up your config first."
 printf 'OpenCode config directory [%s/.config/opencode]: ' "$HOME"
 IFS= read -r dest

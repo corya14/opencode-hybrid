@@ -3,6 +3,9 @@ if ($IsMacOS) { $os = 'mac' }
 elseif ($IsLinux) { $os = 'lin' }
 else { $os = 'win' }
 
+if (!(Get-Command unsubscribe.py -CommandType Application -ErrorAction SilentlyContinue)) {
+    Write-Warning 'unsubscribe.py is not executable on PATH. The unsubscribe MCP will be unavailable.'
+}
 Write-Warning 'This overwrites opencode.json and matching files. Back up your config first.'
 $dest = Read-Host "OpenCode config directory [$HOME/.config/opencode]"
 if (!$dest) { $dest = Join-Path $HOME '.config/opencode' }

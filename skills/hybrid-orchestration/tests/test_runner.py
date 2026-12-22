@@ -27,14 +27,14 @@ class RunnerTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(manifest))
         self.input.write_text("".join(json.dumps({"id": str(i), "input": row}) + "\n" for i, row in enumerate(rows)))
 
-    @patch.dict("os.environ", HYBRID_BATCH_ENDPOINT="", HYBRID_BATCH_MODEL="")
+    @patch.dict("os.environ", OPENAI_API_URL="", HYBRID_BATCH_MODEL="")
     def test_unconfigured(self):
         self.setup_job(["x"])
         self.assertTrue(runner.run(self.manifest, self.input, self.output, dry_run=True)["dry_run"])
-        with self.assertRaisesRegex(runner.RunnerError, "HYBRID_BATCH_ENDPOINT"):
+        with self.assertRaisesRegex(runner.RunnerError, "OPENAI_API_URL"):
             runner.run(self.manifest, self.input, self.output)
 
-    @patch.dict("os.environ", HYBRID_BATCH_ENDPOINT="http://localhost/v1/", HYBRID_BATCH_MODEL="test")
+    @patch.dict("os.environ", OPENAI_API_URL="http://localhost/v1/", HYBRID_BATCH_MODEL="test")
     def test_synthetic_twenty_item_batch(self):
         self.setup_job(range(20))
         calls = []

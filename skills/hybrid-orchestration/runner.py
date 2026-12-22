@@ -101,7 +101,7 @@ def run(manifest_path: Path, input_path: Path, output_dir: Path, *, dry_run=Fals
     rows = read_jsonl(input_path)
     if output_dir.exists() and any(output_dir.iterdir()) and not (output_dir / "checkpoint.json").exists():
         raise RunnerError(f"output directory is not empty and has no checkpoint: {output_dir}")
-    endpoint = os.environ.get("HYBRID_BATCH_ENDPOINT", "").strip().rstrip("/")
+    endpoint = os.environ.get("OPENAI_API_URL", "").strip().rstrip("/")
     model = os.environ.get("HYBRID_BATCH_MODEL", "").strip()
     route = json.dumps([endpoint, model]).encode()
     fingerprint = hashlib.sha256(b"\0".join((manifest_path.read_bytes(), input_path.read_bytes(), route))).hexdigest()
@@ -152,7 +152,7 @@ def run(manifest_path: Path, input_path: Path, output_dir: Path, *, dry_run=Fals
     if dry_run:
         return {"dry_run": True, "items": len(rows), "pending": sum(str(r["id"]) not in checkpoint["items"] for r in rows)}
     if transport is request and (not endpoint or not model):
-        raise RunnerError("Set HYBRID_BATCH_ENDPOINT and HYBRID_BATCH_MODEL for trusted local inference.")
+        raise RunnerError("Set OPENAI_API_URL and HYBRID_BATCH_MODEL for trusted local inference.")
     if not output_dir.exists():
         output_dir.mkdir(parents=True, mode=0o700)
 
