@@ -1,7 +1,6 @@
 ---
 description: "Consult the Astra expert directly"
 agent: expert
-model: "@PRIMARY@"
 subagent: true
 ---
 

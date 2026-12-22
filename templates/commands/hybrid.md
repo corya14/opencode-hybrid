@@ -1,7 +1,6 @@
 ---
 description: "Plan, delegate and verify with the primary model"
 agent: hybrid
-model: "@PRIMARY@"
 subagent: false
 ---
 

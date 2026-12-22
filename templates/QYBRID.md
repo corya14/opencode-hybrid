@@ -11,8 +11,12 @@ agent — Qybrid is opt-in via `/qybrid` or session agent selection.
 
 ## Finish setup
 
-Start Basalt on the configured LAN host and make sure it serves the Qwen model at
-`@ENDPOINT@`. In macOS Terminal, run
+The batch endpoint is optional: `@ENDPOINT@` is whatever the installer recorded —
+`--endpoint`, or the local provider's existing `baseURL` — and the installer never
+installs a provider itself. Start the local server and make sure it serves the Qwen
+model at `@ENDPOINT@`. If no endpoint was recorded (the URL above is blank), the batch
+runner stays idle until you configure one: re-run the installer with `--endpoint` and
+`--replace-templates`. In macOS Terminal, run
 
 ```sh
 python3 ~/.config/opencode/qybrid-setup.py
@@ -23,7 +27,10 @@ qybrid/expert agents are registered and both models are in the catalog, then run
 probes in a dedicated workspace at `~/.local/state/opencode/qybrid-check` with
 synthetic data: a Qybrid primary-route check, and an expert-consultation fixture (the
 expert must read `fixture.txt` and report the answer; the database is checked for
-routing — Qybrid on Basalt, expert on Astra with the medium variant). It changes no
+routing — Qybrid on Basalt, expert on Astra with the medium variant). The probe's
+model constants are frozen at install time — `--replace-templates` refreshes them —
+and an unconfigured `local/unconfigured` binding fails the catalog check by design:
+configure the local model first if it stops there. The script changes no
 defaults. Allow time for Qwen to load and for the Astra round-trip. Keep that
 directory available for future service reloads. Setup log lines are appended to
 `~/projects/qybrid/qybrid-implementation-log.md`.

@@ -1,340 +1,284 @@
 # opencode-hybrid
 
 Cross-platform installer for a hybrid OpenCode V2 setup: a trusted local
-OpenAI-compatible model (e.g. Qwen4 via LM Studio-style endpoint) for
+OpenAI-compatible model (e.g. Qwen4 on an LM Studio-style endpoint) for
 workers, plus a separately authenticated primary model (e.g. Astra) for
-orchestration. Everything ships as templates and one Python script; the
-installer wires them into your OpenCode config directory.
+orchestration. Everything ships as templates and one offline Python script;
+the installer wires them into your OpenCode config directory. There is no
+machine config file, no discovery and no network access at install time: you
+supply the trusted local ID and the batch endpoint as flags, and the
+installer never probes, never installs providers, dashboards or credentials.
 
 ## Requirements
 
 - Python 3.10+ (stdlib only — no pip installs)
-- Git
-- OpenCode V2, installed and authenticated **separately** (this repo does not
-  handle credentials)
-- A trusted local OpenAI-compatible endpoint reachable at the URL you put in
-  `machine.json`
-- Model discovery (every run, previews included): a version 1 offering JSON
-  from the sibling **bapepper** checkout — its client inherits
-  `BAPEPPER_HOST` / `BAPEPPER_PORT` / `BAPEPPER_TOKEN` from your environment
-  — or a saved file via `offering_file` / `--offering`; see section 4
-- Optional, for the automatic refresh after `./bapepper load` (section 5):
-  an **upgraded bapepper wrapper** running on the Basalt box — this repo
-  never deploys or upgrades the server itself — and the two checkouts as
-  siblings (or `BAPEPPER_HYBRID_DIR` overriding the default sibling path)
+- OpenCode V2, installed and authenticated **separately** (this repo handles no
+  credentials)
+- Optional: a trusted local OpenAI-compatible endpoint you vouch for, passed
+  with `--endpoint` — or a local provider already registered in your config
+  whose `baseURL` the installer can read. The installer never installs the
+  provider; whatever tooling registers it (native config or a sibling provider
+  repo) is that repo's business.
 
-## 1. Configure
+## 1. Install
 
-Copy the example machine config and edit it. `machine.json` is git-ignored;
-never commit it or any backups.
-
-```sh
-cp machine.example.json machine.json   # macOS/Linux
-```
-
-```powershell
-Copy-Item machine.example.json machine.json   # Windows
-```
-
-**Existing users:** if this setup (or a compatible one) is already installed,
-edit `machine.json` so it matches what is live — the `endpoint` your local
-server actually serves, the optional `model` pin, the optional
-`dashboard_script` you use, and the `worker_variant` / `verifier_variant`
-variants you want. A legacy `basalt_contexts` list is ignored — remove it:
-context sizes are now discovered from the bapepper offering (section 4), and
-`limits` reads only `output`. After migrating, set `model` and `batch_model`
-to empty strings once: normal install and update runs then auto-select the
-single loaded offered model (section 4), so a later profile switch never
-needs a `machine.json` edit. Then preview with `--dry-run` and apply with the
-normal installer; it merges incrementally and never demands a fresh install
-(see next section).
-
-Keys in `machine.example.json`:
-
-| Key | Meaning |
-| --- | --- |
-| `endpoint` | Base URL of your local OpenAI-compatible server, e.g. `http://127.0.0.1:1235/v1` |
-| `provider` | Provider id used for the local endpoint (e.g. `basalt`) |
-| `model` | Optional pin: the exact inference alias that must be loaded on the Basalt box; empty auto-selects the single loaded offered model — see section 4 |
-| `batch_model` | Short alias used only by the batch runner (default model in `runner.py`); empty defaults to the selected model alias |
-| `primary` | Your primary model string (e.g. `openai/gpt-6.3-astra#medium`) |
-| `worker_variant`, `verifier_variant` | Reasoning-effort variants; an **empty string means default** |
-| `limits` | `{output: N}` — the client-side output budget for the local model; optional `context`/`input` keys are ignored, sizes are discovered — see section 4 |
-| `offering_file` | Optional path to a saved version 1 offering JSON, used instead of the bapepper client — see section 4 |
-| `bapepper` | Optional path to a trusted `bapepper` client script; empty = the sibling `../bapepper/bapepper` |
-| `config_dir` | OpenCode config dir; empty = default (see below) |
-| `opencode` | `opencode` executable name/path |
-| `dashboard_script` | Optional path to an external HybridEye `ensure.py`; empty disables it |
-| `dashboard_url` | Optional URL the dashboard script serves |
-
-Default config dir: `$XDG_CONFIG_HOME/opencode`, falling back to
-`~/.config/opencode`.
-
-## 2. Install
-
-Preview, then apply. Re-running the installer on an existing install is an
-incremental merge — it does not uninstall or reset anything:
+Preview, then apply:
 
 ```sh
 ./install.sh --dry-run    # macOS/Linux: show what would change
+./install.sh --local basalt/qwen4-35b-a3b --endpoint http://127.0.0.1:1235/v1
 ./install.sh              # apply
 ```
 
 ```powershell
 .\install.ps1 --dry-run   # Windows
-.\install.ps1             # apply
+.\install.ps1 --local basalt/qwen4-35b-a3b --endpoint http://127.0.0.1:1235/v1
 ```
+
+Both wrappers honor the `PYTHON` env var if set (otherwise `install.sh` uses
+`python3`; `install.ps1` tries `py -3`, then `python`).
 
 Options:
 
-- `--dry-run` — report planned changes only, write nothing
-- `--settings PATH` — target a specific settings file
-- `--config-dir PATH` — target a specific OpenCode config directory
-- `--offering PATH` — read the version 1 offering JSON from PATH instead of
-  running the bapepper client (overrides `offering_file`); see section 4
-- `--no-dashboard` — skip HybridEye for that run: the dashboard is treated
-  as disabled and `machine.json` stays unchanged. Per-run only — for a
-  persistent headless install (e.g. Ubuntu) leave `dashboard_script` empty
-  instead, the `machine.example.json` default. `update.py` accepts it too.
-- `--refresh-loaded ALIAS CONTEXT` — adopt the profile bapepper just
-  confirmed into the existing install: the live-verified alias/context
-  supersede the `model` pins for this run and the local bindings are
-  retargeted in place (section 5). `./bapepper load` runs this
-  automatically after a confirmed load; the flag refuses
-  `--allow-endpoint-change`
-- `--allow-endpoint-change` — required to **apply** when the already-installed
-  provider's `baseURL` differs from `endpoint` in `machine.json` (compared
-  ignoring trailing slashes). `--dry-run` never requires it, so preview first.
-  `update.py` cannot override this guard: when the endpoint changed, review
-  the difference and run the installer with this flag yourself.
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | Report planned changes only, write nothing — a preview does not even create the config directory |
+| `--config-dir PATH` | Target config directory; a leading `~` is expanded. Default: `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`. Must be outside the repository ("Keep live configuration outside the repository.") |
+| `--primary provider/model[#variant]` | The orchestration model. Optional `#variant`; the top-level `model` entry gets the id without the variant |
+| `--local provider/model` | The trusted local ID for the local agents — a bare id, no `#variant` (one here is rejected). No flag: the installed `local` agent's pin (a variant, if any, is stripped), else the unconfigured placeholder (below) |
+| `--endpoint URL` | Plain HTTP(S) batch URL for the runner and the Qybrid doc; no userinfo, query, fragment, whitespace or shell/quoting metacharacters. Default: the local provider's existing `baseURL` in your config |
+| `--replace-templates` | Replace shipped files including customizations; existing agent pins are kept unless `--primary`/`--local` are given |
 
-Both wrappers honor the `PYTHON` env var if set (otherwise they pick
-`python3` / `py -3` / `python`).
+Both `--local` and `--endpoint` are trust declarations: the installer checks
+their shape only, never reachability, never a model catalog. On an existing
+install, `--primary`/`--local`/`--endpoint` alone only affect files being
+created or replaced; the installer warns: `Model and endpoint options apply to
+new files only. Preview --replace-templates to reset shipped files.`
 
-Installer guarantees:
+### Defaults the installer applies
+
+Each managed config entry is added only when missing — an existing value
+always wins:
+
+- `opencode.json` is created with `$schema` when absent. An existing config
+  must be strict JSON (a leading BOM is tolerated); an `opencode.jsonc` in
+  the config dir is refused outright: `JSONC detected; merge manually or
+  convert to strict JSON.`
+- `default_agent: "hybrid"` and the top-level `model` (the primary without
+  its `#variant`) are set with setdefault semantics.
+- One permission rule is appended to `permissions` when absent:
+  `{"action": "unsubscribe_*", "resource": "*", "effect": "deny"}`.
+- **Primary resolution order:** `--primary` → the installed
+  `agents/hybrid.md` `model:` line → the config's `model` →
+  `openai/gpt-6.3-astra#medium` (the built-in fallback).
+- **Local resolution order:** `--local` (bare id) → the installed
+  `agents/local.md` `model:` line (a `#variant` is stripped) →
+  `local/unconfigured`.
+- **Endpoint resolution order:** `--endpoint` → `providers.<local provider>.settings.baseURL`
+  in your config → empty. The local ID's provider half selects the lookup;
+  its model half is the batch runner's model.
+- **A missing local is intentionally unconfigured.** Without `--local` (or an
+  existing pin), the installer prints
+  `Local agents need a provider/model before use; configure their bindings separately.`
+  and continues: the local agents carry the `local/unconfigured` placeholder
+  (`#high` appended for worker/verifier), the batch model renders empty so the
+  runner refuses real jobs on the missing model, and the assisted update
+  review refuses until a real local binding is installed. Nothing is guessed
+  or silently substituted —
+  configure later with `--local`/`--endpoint` plus `--replace-templates`, or
+  edit the agent bindings and provider config yourself.
+- **No provider installation:** nothing ever writes `providers.*`. The
+  provider block is native config you own; the installer only reads a
+  `baseURL` from it. Register the provider however your provider tooling
+  does, and pass `--endpoint` when there is no `baseURL` to read.
+- **Templates:** every shipped file that is missing at the target is created
+  with its tokens substituted: `@PRIMARY@`, `@LOCAL@`, `@WORKER@`/`@VERIFIER@`
+  (the local ID with `#high`), `@ENDPOINT@` (trailing slash stripped),
+  `@BATCH@` (the local model half), `@PYTHON@` (`python` on Windows,
+  `python3` elsewhere) and `@RUNNER@` (the installing interpreter plus the
+  runner path, quoted per platform). Files that already exist are preserved.
+
+### Ownership and extension contract
+
+- **Native config:** `opencode.json` is yours. The installer touches only
+  `$schema` (on creation), `default_agent`, `model` and the `permissions`
+  append above. The `instructions` list, the config's `agents` block, the
+  `providers` block and every other key are preserved verbatim — even when
+  the config is rewritten, only those managed entries change.
+- **Instructions list:** never read or written by the installer. If it loads
+  `QYBRID.md` or a setup file at startup, those files are still shipped
+  templates and follow the template rules below.
+- **Agents:** the shipped `agents/*.md` files are owned files — created when
+  missing, preserved when present. Your own agent files and the config's
+  `agents` block are never touched.
+- **Providers:** never installed or written; only read for the endpoint
+  default. A provider repo or dashboard repo handles its own tooling — this
+  repo makes no CLI claims about them.
+- **No dependencies:** no `machine.json`, no sibling checkouts, no tokens in
+  the environment. A clone of this repo is the whole install; `templates/` is
+  the source of truth for what ships.
+
+### What lands where
+
+```
+<config dir>/
+  opencode.json                      created or incrementally updated
+  agents/                            hybrid, qybrid, expert, worker, verifier, scout,
+                                     local, gmail, unsubscribe, hybrid-update
+  commands/                          hybrid, qybrid, expert, local, batch, scout,
+                                     review-hybrid
+  skills/hybrid-orchestration/       SKILL.md, runner.py, tests/, examples/
+  QYBRID.md                          Qybrid usage/privacy doc
+  qybrid-setup.py                    Qybrid routing probe
+<config dir's parent>/
+  hybrid-backups/                    created only when existing files change
+```
+
+### Installer guarantees
 
 - **Strict JSON only** — JSONC (comments/trailing commas) is refused, never
   silently parsed or rewritten.
-- Unrelated JSON keys are preserved: `merge()` in `hybrid.py` defines the
-  managed settings entries, and only those entries plus files matching the
-  bundled templates are overwritten.
-- Existing files that change are backed up to a sibling
-  `hybrid-backups/<timestamp>/` directory. Backups copy previous settings
-  verbatim and may contain sensitive material, so keep that directory
-  private (it is git-ignored). **Recovery is manual:** copy the backed-up
-  files back over the installed ones yourself.
-- No files are ever deleted.
+- **Symlinks refused** — `opencode.json` and any template target that is a
+  symlink (or whose path resolves elsewhere) stops the run:
+  `Refusing symlink: <path>`.
+- **Backups before replacing** — when at least one existing file changes, the
+  previous contents are copied to `hybrid-backups/<random>/` next to the
+  config directory. Backups may contain sensitive material, so keep that
+  directory private (git-ignored). **Recovery is manual:** copy the backed-up
+  files back yourself.
+- **Atomic writes with a stale-plan guard** — every file is written through a
+  temporary file and `os.replace`; every target is re-read and compared to the
+  reviewed contents before backing up (`Target changed during review: <path>`)
+  and again before writing (`Target changed during backup: <path>`). A
+  symlinked `hybrid-backups/` directory is refused.
+- **No deletions, ever.** Nothing is pruned; the config is rewritten only when
+  a managed entry actually changes. A second run with nothing to do prints
+  `Already up to date.` and writes nothing.
 
-## 3. Updating
+## 2. Updating
 
 `update.py` never pulls automatically: review upstream changes and
-fast-forward the repo yourself, then run the updater:
+fast-forward the checkout yourself, then run the updater with the same flags
+as the installer:
 
 ```sh
 git pull --ff-only
 python3 update.py        # Windows: py -3 update.py
 ```
 
-`update.py` stops early with "Already up to date." when nothing changed.
-Otherwise it starts the **no-tools** local `hybrid-update` agent via
-`opencode run` — the agent must already be installed by the installer — and
-asks for explicit confirmation before anything is applied. The agent prompt
-supplies only file names, line-change counts and target model IDs, never
-config contents. The updater re-runs the same discovery and live checks
-first, then refuses when the installed provider's endpoint differs from
-`machine.json`, or when the live-resolved local model is missing from the
-installed provider or is not the model pinned by the installed
-`hybrid-update` agent — e.g. after a profile switch whose auto-refresh was
-skipped or failed (section 5); run the installer (or the refresh retry)
-first to bring the install back in line. It can never override the
-`--allow-endpoint-change` guard: review that difference and run the
-installer with the flag yourself. The agent review flow only works with
-the **default** config dir.
+It stops early with `Already up to date.` when nothing changed. Otherwise it
+starts the **no-tools** local `hybrid-update` agent via
+`opencode --standalone run` — the agent must already be installed, in the
+**default** config directory, and bound to a non-placeholder local model
+(`Review requires an installed local hybrid-update agent in the default
+directory.` otherwise) — and passes it a review prompt containing only the
+`Create`/`Update`/`Replace` summary lines and target paths, never config
+contents. After the agent's explanation, applying requires typing `yes`
+explicitly; anything else aborts with no writes.
 
-## 4. Basalt context sizes
+## 3. Migrating an existing install
 
-A Basalt/bapepper box loads one context size at a time. There is no opt-in
-list anymore: every installer run — `--dry-run` included, and the
-`update.py` flow too — discovers the context sizes, checks them against the
-live server, and fails closed: any mismatch stops the run with no writes at
-all. A legacy `basalt_contexts` key in `machine.json` is ignored; remove it.
+The machine.json-era contract is gone: no `machine.json`, no offering or
+discovery, no dashboard script, no `--refresh-loaded` / `--offering` /
+`--no-dashboard` / `--allow-endpoint-change` / `--settings` flags. Migration
+is just a run of the new installer against the existing config directory:
 
-### The offering
+- **Agent pins carry over automatically** — the `hybrid` and `local` agent
+  `model:` lines are the primary/local resolution chain, so a flagless run
+  keeps what was live.
+- **Old command files keep their inline pins** — machine.json-era commands may
+  carry `model:` frontmatter lines that pin the model inline at command
+  startup. The new templates ship no `model:` lines in commands (the agents
+  carry the pins), and existing files are preserved by default, so those
+  lines survive a flagless run and keep overriding the agents. To migrate
+  them away, run with `--replace-templates` (backups are taken; agent pins
+  are kept), or delete the lines by hand.
+- **Old inline startup paragraphs survive** — machine.json-era `hybrid`/
+  `qybrid` agent files may carry inline HybridEye startup paragraphs. The new
+  templates ship none and a default reinstall preserves existing agent files,
+  so they stay live. Before wiring external startup instructions (an
+  `instructions` list entry), remove them — `--replace-templates` replaces the
+  agents with the clean templates (pins kept, backups taken) — to avoid
+  duplication.
+- **Native config is yours either way** — the `instructions` list, the config's
+  `agents` and `providers` blocks and custom keys survive with or without
+  `--replace-templates` (which replaces shipped template files only).
+- **Retire the machine files** — `machine.json`, `offering.json` and
+  `service.json` are git-ignored local leftovers; nothing reads them anymore.
+  Drop the retired flags from any aliases, scripts or wrappers that still pass
+  them; an unknown flag fails with an argparse usage error.
 
-Discovery consumes a version 1 JSON offering — the exact schema, a copy of
-which ships as [`offering.example.json`](offering.example.json) (save your own as `offering.json`;
-that name is git-ignored):
+### The `--replace-templates` risk
 
-```json
-{"version": 1, "models": [{"id": "test", "contexts": [65536, 106496]}]}
-```
+`--replace-templates` replaces **every** shipped file that exists at the
+target — including your customizations to them:
 
-- `version` must be the integer `1` and `models` a nonempty array; each
-  entry is exactly `id` (unique, matching `[\w./:-]+`, never colliding with
-  a generated picker key `<id>-<n // 1024>k`) and `contexts` (distinct
-  positive multiples of 1024).
-- Source, in order: `--offering PATH` on the command line, `offering_file`
-  in `machine.json`, otherwise the sibling bapepper checkout
-  (`../bapepper/bapepper`, overridable with the trusted-script `bapepper`
-  key) is run as `list --json` under the same Python interpreter. That
-  client performs an authenticated, read-only `GET /profiles` against the
-  bapepper controls port and inherits `BAPEPPER_HOST`, `BAPEPPER_PORT` and
-  `BAPEPPER_TOKEN` from your environment — export the token before running
-  the installer. It prints only the offering JSON: the token is never
-  echoed, stored or passed on, and `/load` / `/unload` are never called.
-- A malformed offering, an unreachable server, or a legacy server without
-  `offering` support stops the run with no writes at all. Use `--offering
-  PATH` with a saved file when the controls port or the token is not
-  available.
+- The pin-preservation exception covers **`agents/` only**: when replacing an
+  existing agent file, its own `model:` line wins for its token unless the
+  matching flag (`--primary` for `@PRIMARY@`, `--local` otherwise) is given;
+  an agent file without a `model:` line stops the run
+  (`Cannot preserve model in agents/<name>.md; specify the binding
+  explicitly.`). The gmail guard text is retargeted with the preserved gmail
+  agent pin (variant stripped).
+- **Everything else is replaced wholesale**: commands (losing any old inline
+  `model:` lines), `QYBRID.md`, `qybrid-setup.py`, `SKILL.md`, `runner.py`,
+  the examples and the runner tests — all re-derived from the current tokens,
+  even when the `instructions` list loads some of them at startup.
+- **The runner endpoint is guarded**: replacing an existing `runner.py`
+  without `--endpoint` checks its recorded `DEFAULT_ENDPOINT` — a previously
+  non-empty endpoint that differs from the derived one stops the run
+  (`Batch endpoint changed; explicitly supply the trusted --endpoint.`), and
+  an unverifiable declaration stops it too (`Cannot verify the existing batch
+  endpoint; supply --endpoint.`). A template upgrade must not silently
+  redirect private batch data.
+- Existing files that change are backed up first, so recovery is manual
+  restore from `hybrid-backups/`.
 
-### Live check against the inference endpoint
+The frozen-at-install tokens (the runner's endpoint/model, the probe's model
+constants, the skill's runner command) are only re-derived when the file is
+replaced: after changing the local model or endpoint, retarget with
+`--replace-templates` plus the flags, not a flagless run — a flagless run on
+an existing install preserves the old pins.
 
-With the offering in hand, every run also reads the unauthenticated
-`GET <endpoint>/models` (usually `http://<host>:1235/v1/models`) — the
-Basalt inference API, not the controls port:
+## 4. Roles
 
-- exactly one row may match: an offered `id` with status `loaded`, equal to
-  `model` when you set that optional pin; the chosen alias must appear only
-  once in the response;
-- its `context_length` must be one of the offered contexts, and every
-  offered context must exceed `limits.output` (the output cap);
-- any mismatch stops the run with no writes at all.
+| Entry point | Agent | Model |
+| --- | --- | --- |
+| default, `/hybrid` | `hybrid` — cloud planner, local executors | `@PRIMARY@` |
+| `/qybrid` | `qybrid` — local planner and strategic coordinator; delegation-first, consults the expert on hard decisions | `@LOCAL@` |
+| `/expert`, `/scout` | `expert` — read-only advisor (read/glob/grep); `scout` — read-only local discovery | primary; local |
+| `/local` | `local` — the local model directly, no delegation | `@LOCAL@` |
+| `/batch` | `hybrid` + the hybrid-orchestration skill | local inference |
+| `/review-hybrid` | `hybrid` — review without editing | primary |
+| subagents | `worker` (local `#high`), `verifier` (local `#high`), `gmail`, `unsubscribe`, `hybrid-update` (no tools) | local |
 
-Then:
+`default_agent` stays `hybrid` — Qybrid is opt-in per session. The local model
+is primary for `qybrid` and every worker; the primary model orchestrates,
+verifies and advises.
 
-- resolves `model` to the matched alias (an empty pin is filled in) and
-  defaults `batch_model` to it when empty;
-- sets the unsuffixed base model's `limit.context`/`limit.input` to the
-  detected size — pinned agents use that id, so they reflect the size
-  only as of the last install;
-- adds a picker id per offered context, `<model>-<context // 1024>k` (e.g.
-  `-64k`, `-104k`), same provider and endpoint, with `modelID` pinned to
-  the base alias;
-- shares your `limits.output` across all entries — 32768 is a recommended
-  starting point; it is only a client-side budget, so Basalt answer-room
-  stays automatic and the server is never changed.
+## 5. The batch runner
 
-**The picker does not switch the backend** — it only sets the assumed
-budget; the server keeps serving the loaded profile.
+`skills/hybrid-orchestration/runner.py` is a deterministic, resumable JSONL
+batch runner for the installed endpoint:
 
-### Switching context sizes
-
-Nothing to edit client-side — keep the LAN `endpoint` in `machine.json` as
-it is. Then, only if needed, switch profiles on the Basalt box from the
-separate bapepper clone:
-
-```sh
-./bapepper list      # available "<alias> / <profile>" names
-./bapepper unload    # required before loading another profile
-./bapepper load      # pick the profile with the target context
-```
-
-The client machine that ran `./bapepper load` refreshes this checkout
-automatically — see section 5. Every **other** client machine is not
-touched: re-run the installer on each after a switch
-(`.\install.ps1` on Windows); `/reload` in OpenCode if needed — no
-restart:
-
-```sh
-./install.sh --dry-run
-./install.sh
-```
-
-## 5. Automatic refresh after `./bapepper load`
-
-An upgraded bapepper server confirms `POST /load` with its `message` plus
-the structured `alias` and `context_length` it actually loaded. The
-`./bapepper` client uses that confirmation to keep this checkout aligned
-without a manual installer run — but only the client that performed the
-load ever triggers it:
-
-- After a confirmed `./bapepper load`, the client runs the trusted sibling
-  installer as `<same python> -I <hybrid checkout>/hybrid.py
-  --refresh-loaded ALIAS CONTEXT` — no shell, stdin closed, 60 s timeout —
-  but only when that checkout has a `machine.json`; without one the
-  refresh is skipped with a notice and the load still stands. The sibling
-  defaults to `../opencode-hybrid` next to the bapepper checkout;
-  `BAPEPPER_HYBRID_DIR` overrides the path.
-- `./bapepper load --no-refresh` opts out entirely (load only).
-- `list`, `unload`, a cancelled menu pick (`q`) and any failed load never
-  refresh. Nothing ever reloads or unloads automatically.
-
-A failed refresh is a **partial failure**: the model stays loaded, the
-client exits non-zero and names the cause. Fix the cause (wrong
-`BAPEPPER_HYBRID_DIR`, unreachable endpoint, …), then retry just the
-installer step from the hybrid checkout — no reload needed:
-
-```sh
-python3 hybrid.py --refresh-loaded ALIAS CONTEXT   # Windows: py -3
-```
-
-Other client machines are not touched: re-run the installer on each of
-them (`.\install.ps1` on Windows) and `/reload` in OpenCode if a session
-still shows the old model — no restart.
-
-What the refresh changes (and never changes):
-
-- The live-verified alias and context supersede the `model` /
-  `batch_model` pins in `machine.json` **for that run only** — private
-  settings are never rewritten. The same discovery and live checks of
-  section 4 run first: if the loaded model or context changed since
-  bapepper confirmed it, the refresh stops with no writes at all, and it
-  can never change the inference endpoint (`--allow-endpoint-change` is
-  refused with it).
-- Old local pins are cleared once: the `model:` frontmatter line in the
-  installed agents/commands and `DEFAULT_MODEL` in the batch runner are
-  retargeted to the new alias, exactly one line per file — a file that
-  does not contain exactly the expected single line is refused, not
-  guessed (the Gmail model guard text is retargeted with it).
-- Everything else is preserved: your current `default_agent` and
-  top-level `model` (primary), agent customizations (including `#variant`
-  suffixes and trailing notes), configured paths and reasoning-effort
-  variants; missing template files are created, and nothing is deleted or
-  pruned — previous model entries stay. The section 2 guarantees (strict
-  JSON, backups before replacing, no writes when a check fails) apply
-  unchanged.
-
-The installer never deploys anything to the Basalt box: it never starts,
-stops, upgrades or restarts the server. The refresh needs the box to
-already run the **upgraded bapepper wrapper** — the structured
-`alias` / `context_length` load confirmation is what makes the refresh
-possible; a legacy server cannot confirm a load, so the client reports
-the partial failure instead of refreshing.
-
-## 6. Qybrid — the local-first mirror
-
-The same templates ship a second primary agent, `qybrid`: the local model is a planner
-and strategic coordinator, not an executor — it decomposes, briefs, routes, integrates
-and verifies, delegating to the same scout/worker/verifier subagents and consulting a
-new `expert` subagent for difficult decisions instead of running everything through the
-primary cloud model. The stance is delegation-first: multi-step work always goes to a
-subagent, inline work only for a single trivial step, and bulk material — file dumps,
-logs, diffs, search results — is summarized by subagents so the local context window
-stays available for planning. `/qybrid <task>` and `/expert <question>` are the entry
-points; `default_agent` is untouched — Qybrid is opt-in per session.
-
-- `agents/qybrid.md` and `commands/qybrid.md` pin the local model like the other
-  local agents (`model: "@LOCAL@"`): a refresh retargets them with everything else.
-- `agents/expert.md` and `commands/expert.md` pin the primary model
-  (`model: "@PRIMARY@"`) like `hybrid.md`: the expert stays on Astra across
-  refreshes. It is read-only (read/glob/grep) and advisory — it recommends, the
-  local agent owns the decision and the verification.
-- `QYBRID.md` and `qybrid-setup.py` ship at the config root: the usage/privacy doc
-  and the routing probe. The probe derives the expert's expected provider/model and
-  variant from the `primary` pin and probes both routes against the live service.
-  A refresh preserves both (they sit outside the agents/commands retarget rule) —
-  re-run the full installer after a profile switch to refresh the probe's local
-  constant.
-- The batch runner is unchanged and still Basalt-direct; Qybrid adds no engine
-  logic. The `hybrid-orchestration` skill applies to Qybrid sessions as-is.
+- `DEFAULT_ENDPOINT` and `DEFAULT_MODEL` are frozen at install time; manifest
+  `endpoint`/`model` overrides are rejected.
+- Jobs are refused before any request while the recorded endpoint or model is
+  empty (nothing trusted was configured — the unconfigured placeholder renders
+  the batch model empty): `Configure a trusted local model and batch endpoint
+  before running jobs.` `--dry-run` works regardless.
+- Validation gates, one retry per invalid item with the error fed back,
+  checkpoint/resume with a manifest+input fingerprint, `concurrency` up to 32,
+  no cloud fallback. Transport errors abort the batch; they are not escalated.
+- The primary model may read only `astra-report.json` — aggregate counts and
+  opaque IDs, never raw inputs, accepted outputs or exception rows.
 
 ## Scope and privacy
 
-- No credentials are stored by this repo; OpenCode auth and any MCP servers
-  are configured separately. Optional bapepper discovery reads
-  `BAPEPPER_TOKEN` from the environment through the sibling client and never
-  prints or persists it (`--offering FILE` / `offering_file` need no token
-  at all).
+- No credentials are stored by this repo; OpenCode auth, the local provider
+  registration and any MCP servers are configured separately. The installer
+  never installs, starts, stops, upgrades or probes a provider or a dashboard,
+  and never calls the endpoint — it only records what you vouch for.
 - The optional Gmail and unsubscribe agents assume separately configured
   Gmail and unsubscribe MCPs; nothing here bundles or provisions external
   services.
@@ -342,23 +286,24 @@ points; `default_agent` is untouched — Qybrid is opt-in per session.
   expert subagent is pinned to the primary model and sees only the
   consultation brief plus whatever files it reads itself and its own tool
   output — not the whole session. Keep private data out of the brief unless
-  the consultation requires it (section 6).
-- Templates under `templates/` (agents, commands, skills) are the source of
-  truth for sharing this setup. Never commit local settings (`machine.json`,
-  generated `opencode.json*`, `service.json`) or `hybrid-backups/` — they are
-  git-ignored.
+  the consultation requires it.
+- Local configs are private: generated `opencode.json*`, `hybrid-backups/`,
+  `service.json` and any machine-era leftovers are git-ignored — never commit
+  them and never echo their contents into logs, summaries, prompts or tests.
+  Share through `templates/` only.
 
 ## Repository layout
 
 ```
-machine.example.json   Template machine config — copy to machine.json
-offering.example.json  Example version 1 model offering — offering.json is git-ignored
-AGENTS.md              Repo-level maintainer contract for coding agents — never installed
-install.sh / install.ps1  Thin wrappers around hybrid.py
-update.py              Review-then-apply update flow via local hybrid-update agent
-templates/agents/      Agent definitions (hybrid, qybrid, expert, worker, verifier, scout, local, …)
-templates/commands/    Slash commands (hybrid, qybrid, expert, local, batch, scout, review-hybrid)
-templates/QYBRID.md    Config-root Qybrid usage/privacy doc (installed as QYBRID.md)
+hybrid.py                The offline installer — the single engine
+install.sh / install.ps1 Thin wrappers around hybrid.py
+update.py                Review-then-apply update flow via the local hybrid-update agent
+test_hybrid.py           Offline installer tests
+AGENTS.md                Repo-level maintainer contract for coding agents — never installed
+templates/agents/        Agent definitions (hybrid, qybrid, expert, worker, verifier, scout,
+                         local, gmail, unsubscribe, hybrid-update)
+templates/commands/      Slash commands (hybrid, qybrid, expert, local, batch, scout, review-hybrid)
+templates/QYBRID.md      Config-root Qybrid usage/privacy doc (installed as QYBRID.md)
 templates/qybrid-setup.py  Config-root Qybrid routing probe (installed as qybrid-setup.py)
-templates/skills/      hybrid-orchestration skill + runner
+templates/skills/        hybrid-orchestration skill + runner
 ```

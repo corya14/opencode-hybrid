@@ -1,7 +1,6 @@
 ---
 description: "Run a verified local batch"
 agent: hybrid
-model: "@PRIMARY@"
 subagent: false
 ---
 

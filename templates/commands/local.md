@@ -1,7 +1,6 @@
 ---
 description: "Use the local model directly"
 agent: local
-model: "@LOCAL@"
 subagent: false
 ---
 

@@ -155,6 +155,8 @@ def run(manifest_path: Path, input_path: Path, output_dir: Path, *, dry_run=Fals
         raise RunnerError("concurrency must be between 1 and 32")
     if dry_run:
         return {"dry_run": True, "items": len(rows), "pending": sum(str(r["id"]) not in checkpoint["items"] for r in rows)}
+    if transport is request and (not endpoint or not model):
+        raise RunnerError("Configure a trusted local model and batch endpoint before running jobs.")
     if not output_dir.exists():
         output_dir.mkdir(parents=True, mode=0o700)
 
