@@ -41,7 +41,7 @@ then recursively copy the shipped files into it:
 - Shipped files are **overwritten**; everything else in the directory is left
   alone and nothing is deleted.
 - `baseline.json` is copied as the directory's `opencode.json`: `$schema`,
-  `default_agent: "hybrid"`, the default model `openai/gpt-6.1-sol`, the
+  `default_agent: "hybrid"`, the default model `openai/gpt-6.2-sol`, the
   `basalt` provider — six Qwen4 variants (`qwen4-35b-a3b-nvfp4` and
   `atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4` at 64k/128k/256k contexts)
   with `baseURL` from `{env:OPENAI_API_URL}` — the `gmail` (OAuth) and
@@ -107,7 +107,7 @@ and the model lines of the installed agents are re-pinned:
 
 | Agent | `model:` line |
 | --- | --- |
-| `hybrid` | primary — default `openai/gpt-6.1-sol#medium` |
+| `hybrid` | primary — default `openai/gpt-6.2-sol#medium` |
 | `expert` | expert — default `openai/gpt-6.3-astra#medium` |
 | every other shipped agent | local — default `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k` |
 | `worker`, `verifier` | the local model with `#high`, unless the entered local model already contains a `#variant` |
@@ -135,7 +135,7 @@ re-pin with the updaters if the target uses non-default models.
 ## 3. Roles
 
 The shipped baseline carries these pins. Here "primary" means
-`openai/gpt-6.1-sol#medium`, "expert" means `openai/gpt-6.3-astra#medium`
+`openai/gpt-6.2-sol#medium`, "expert" means `openai/gpt-6.3-astra#medium`
 and "local" means `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`.
 
 | Entry point | Agent | Model |
@@ -149,7 +149,7 @@ and "local" means `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`.
 | subagents | `worker` (local `#high`), `verifier` (local `#high`), `gmail`, `unsubscribe` | local |
 
 `default_agent` stays `hybrid`, and the baseline's top-level `model` is
-`openai/gpt-6.1-sol` — the default for anything no agent pin covers. Qybrid
+`openai/gpt-6.2-sol` — the default for anything no agent pin covers. Qybrid
 is opt-in per session and runs the identical workflow with the local primary
 pin by default: the local lead owns decisions, delegation and final review,
 and the same mandatory sanitized expert plan — with its exclusions and

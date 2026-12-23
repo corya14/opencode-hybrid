@@ -6,7 +6,7 @@ dest=${dest:-"$HOME/.config/opencode"}
 case $dest in '~/'*) dest=$HOME/${dest#*/} ;; esac
 cd "$dest/agents"
 
-primary=openai/gpt-6.1-sol#medium
+primary=openai/gpt-6.2-sol#medium
 expert=openai/gpt-6.3-astra#medium
 local_model=basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k
 printf 'Primary model (hybrid) [%s]: ' "$primary"

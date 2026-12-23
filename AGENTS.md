@@ -18,7 +18,7 @@ installed into an OpenCode config.
   `templates/` tree and no `@TOKEN@` substitution — the root files are the
   shipped files, pins included.
 - `baseline.json` is the config source: `$schema`, `default_agent: "hybrid"`,
-  the default model `openai/gpt-6.1-sol`, the `basalt` provider (six Qwen4
+  the default model `openai/gpt-6.2-sol`, the `basalt` provider (six Qwen4
   variants — `qwen4-35b-a3b-nvfp4` and `atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4`
   at 64k/128k/256k contexts — with `baseURL` from `{env:OPENAI_API_URL}`),
   the `gmail` (remote, OAuth) and `unsubscribe` (local `unsubscribe.py`) MCP
@@ -60,7 +60,7 @@ installed into an OpenCode config.
   the primary and expert model IDs — the values below are the defaults when
   Enter is pressed — and rewrite the `model:` lines of the installed agents:
   - `hybrid` → the entered primary model, default
-    `openai/gpt-6.1-sol#medium`
+    `openai/gpt-6.2-sol#medium`
   - `expert` → the entered expert model, default
     `openai/gpt-6.3-astra#medium`
   - every other shipped agent → the entered local model, default
@@ -98,11 +98,11 @@ installed into an OpenCode config.
 - The target's `opencode.json` is native/private once the user adds
   providers, MCPs, `instructions` or `agents` blocks: install overwrites it,
   so anything native is re-added or restored from the user's backup.
-- Pins as shipped: `hybrid` primary — `openai/gpt-6.1-sol#medium`; `expert` —
+- Pins as shipped: `hybrid` primary — `openai/gpt-6.2-sol#medium`; `expert` —
   `openai/gpt-6.3-astra#medium`; `qybrid`, `local` (any platform variant),
   `scout`, `gmail`, `unsubscribe` local; `worker`/`verifier` local with
   `#high`. Modes: `hybrid`/`qybrid` primary; `local` and `gmail` all; the
-  rest subagents. The baseline's top-level `model` is `openai/gpt-6.1-sol` —
+  rest subagents. The baseline's top-level `model` is `openai/gpt-6.2-sol` —
   the default for anything no agent pin covers.
 - The workflow the pins serve: `hybrid` owns orchestration and final review;
   the expert gives the mandatory initial plan and acceptance criteria for

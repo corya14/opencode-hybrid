@@ -4,8 +4,8 @@ if (!$dest) { $dest = Join-Path $HOME '.config/opencode' }
 $dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dest)
 $agents = (Resolve-Path -LiteralPath (Join-Path $dest 'agents')).ProviderPath
 
-$primary = Read-Host 'Primary model (hybrid) [openai/gpt-6.1-sol#medium]'
-if (!$primary) { $primary = 'openai/gpt-6.1-sol#medium' }
+$primary = Read-Host 'Primary model (hybrid) [openai/gpt-6.2-sol#medium]'
+if (!$primary) { $primary = 'openai/gpt-6.2-sol#medium' }
 $expert = Read-Host 'Expert model [openai/gpt-6.3-astra#medium]'
 if (!$expert) { $expert = 'openai/gpt-6.3-astra#medium' }
 $useLuna = Read-Host 'Use GPT-6 Luna (OpenAI) for local agents, including Gmail and unsubscribe? [y/N]'

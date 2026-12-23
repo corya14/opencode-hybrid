@@ -1,7 +1,7 @@
 ---
 description: "Plan with the expert, coordinate local agents and own final review."
 mode: primary
-model: "openai/gpt-6.1-sol#medium"
+model: "openai/gpt-6.2-sol#medium"
 permissions:
   - action: "external_directory"
     resource: "*"
