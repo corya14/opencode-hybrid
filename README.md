@@ -52,9 +52,23 @@ then recursively copy the shipped files into it:
   the one matching the current platform is installed as `agents/local.md`.
   It carries `mode: all`, so it works directly via `/local` and hybrid/qybrid
   can launch it as a subagent.
+- The config directory's `AGENTS.md` is created or merged with the repo's
+  scratch guidance — one block wrapped in standalone
+  `<!-- opencode-hybrid:scratch:begin -->` / `<!-- opencode-hybrid:scratch:end -->`
+  marker lines, taken from `user/AGENTS.md` by a platform merge helper —
+  `merge-user-agents.sh` for `install.sh`, `merge-user-agents.ps1` for
+  `install.ps1`: the file is created when absent, the block appended when
+  it has no markers, and the existing block replaced in place when there
+  is one. Unrelated guidance is preserved; malformed markers and a
+  destination that is a symlink or not a regular file fail the merge. The
+  destructive `opencode.json` overwrite below is unchanged.
 
 Both also refuse a config directory inside the checkout, and warn — then
-continue — when `unsubscribe.py` is not executable on PATH.
+continue — when `unsubscribe.py` is not executable on PATH. Both also fail
+closed on a symlink or non-directory component below the destination — the
+link guard covers managed destinations only, the outputs each installer
+writes (`AGENTS.md`, `opencode.json`, `agents/local.md` and the shipped
+files) — and never inspect unrelated destination paths.
 
 **Back up first.** The copy overwrites `opencode.json` wholesale: whatever
 the old config holds — native providers, MCP servers and any other keys — is
@@ -67,6 +81,8 @@ baseline does not carry.
 ```
 <config dir>/
   opencode.json        copied from the repo's baseline.json (overwritten)
+  AGENTS.md            user guidance — created or merged with exactly one
+                       opencode-hybrid scratch block
   agents/              hybrid, qybrid, expert, worker, verifier, scout,
                        local (the platform variant), gmail, unsubscribe
   commands/            hybrid, qybrid, expert, local, batch, scout, review-hybrid
@@ -123,14 +139,24 @@ as the local model pinned in its frontmatter and stops before accessing mail
 otherwise — so a Luna pin does not imply Gmail will operate on the cloud.
 
 Only the `model:` lines of already-installed agent files are touched — no
-other content changes, and no agent is created. A plain reinstall resets
-them to the repo baseline. The updaters only re-pin: the refreshed workflow
-bodies — expert-first planning, verifier checks, reconsult rules — ship in
-the agent files, so an existing install needs the refreshed `hybrid`,
-`qybrid` and `expert` agent files for the workflow. No destructive reinstall
-required: back up the installed `agents/` directory, copy the repo's
-`agents/hybrid.md`, `agents/qybrid.md` and `agents/expert.md` into it, then
-re-pin with the updaters if the target uses non-default models.
+other content changes, and no agent is created. An update never touches
+`opencode.json`: only an install overwrites it. A plain reinstall resets
+the pins to the repo baseline. An update also never refreshes an agent
+body: the refreshed workflow bodies — expert-first planning, verifier
+checks, reconsult rules — ship in the agent files, but the updaters leave
+bodies in place, so an existing install needs the refreshed `hybrid`,
+`qybrid` and `expert` agent files copied over for the workflow. No
+destructive reinstall required: back up the installed `agents/` directory,
+copy the repo's `agents/hybrid.md`, `agents/qybrid.md` and
+`agents/expert.md` into it, then re-pin with the updaters if the target
+uses non-default models. The config directory's `AGENTS.md` is the one
+other file an update touches: the same single marked scratch block is
+created or merged there through the platform merge helper (created when
+absent, appended without markers, replaced in place when already marked;
+malformed markers or a symlink/nonregular destination fail), and nothing
+else in it changes. The updater's link guard is for managed destinations
+only — the `AGENTS.md` and the `agents/` directory it writes through — and
+no other destination path is inspected.
 
 ## 3. Roles
 
@@ -234,17 +260,34 @@ desired change — against a project hosted on GitHub.
   in its frontmatter — so a Luna pin does not by itself put Gmail operations
   on the cloud.
 
+## Tests
+
+From the repo root, offline — no network, no live config:
+
+```sh
+sh tests/test-merge-user-agents.sh
+pwsh -NoProfile -File tests/test-install-ps1.ps1
+```
+
 ## Repository layout
 
 ```
 baseline.json            Portable config baseline — installed as opencode.json
 install.sh / install.ps1 Prompt for the config dir; recursive overwrite copy;
                          platform local-*.md selected as local.md
-update.sh  / update.ps1  Same prompt; re-pin the installed agents' model lines
+update.sh  / update.ps1  Same prompt; merge the scratch block; re-pin the
+                         installed agents' model lines
 agents/                  hybrid, qybrid, expert, worker, verifier, scout, gmail,
                          unsubscribe, local-mac.md, local-lin.md, local-win.md
 commands/                hybrid, qybrid, expert, local, batch, scout, review-hybrid
 skills/                  complain, hybrid-orchestration (SKILL.md each;
                          hybrid-orchestration adds runner.py, tests/, examples/)
+merge-user-agents.sh     Scratch-block merge helper — install.sh/update.sh call
+merge-user-agents.ps1    it; install.ps1/update.ps1 call the .ps1 twin
+tests/                   Offline tests: test-merge-user-agents.sh,
+                         test-install-ps1.ps1
+user/AGENTS.md           Scratch guidance block — the installers and updaters
+                         create or merge it into the config dir's AGENTS.md
+                         (created when absent, never blindly copied over)
 AGENTS.md                Maintainer contract for coding agents — never installed
 ```

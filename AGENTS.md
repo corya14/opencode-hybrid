@@ -34,6 +34,15 @@ installed into an OpenCode config.
 - `opencode.json*`, backup directories, `service.json`, `machine.json`,
   `offering.json` and `.env*` are git-ignored: the repo never ships a live
   config.
+- `user/AGENTS.md` is the payload for the user-guidance merge, not a second
+  template tree: its first line is the standalone begin marker
+  `<!-- opencode-hybrid:scratch:begin -->` and its last line the end marker
+  `<!-- opencode-hybrid:scratch:end -->`, wrapping exactly one scratch
+  directive. The installers and updaters create or merge the config
+  directory's `AGENTS.md` from it via a platform merge helper —
+  `merge-user-agents.sh` for the sh entrypoints, `merge-user-agents.ps1`
+  for the ps1 entrypoints (see below); it is never blindly copied over an
+  existing file.
 
 ## Installer contract
 
@@ -53,6 +62,21 @@ installed into an OpenCode config.
   servers and keys — is replaced wholesale by the baseline, which now ships
   its own provider and MCP blocks. Nothing is merged; the user backs up first
   and re-adds anything native the baseline does not carry.
+- Both installers also handle the target's `AGENTS.md` through their
+  platform merge helper — `merge-user-agents.sh` for `install.sh`,
+  `merge-user-agents.ps1` for `install.ps1`: absent → created from
+  `user/AGENTS.md`; present without markers → the block is appended; one
+  complete block → only the block is replaced. Exactly one marked block
+  exists afterward and unrelated guidance is preserved. Malformed markers
+  — a reserved line that is not exactly a marker, duplicates, orphans,
+  reversed order — and a destination that is a symlink or not a regular
+  file fail the merge. The destructive `opencode.json` overwrite above is
+  unchanged.
+- The fail-closed link guard is for managed destinations only: before
+  anything is written, each installer preflights the destination children
+  it writes — `AGENTS.md`, `opencode.json`, `agents/local.md` and every
+  shipped file — for a symlinked or non-directory component. Unrelated
+  destination paths are never inspected.
 
 ## Update contract
 
@@ -82,10 +106,20 @@ installed into an OpenCode config.
   other content, and no agent is created. Missing files, symlinks and files
   without exactly one frontmatter `model:` line are skipped. A plain
   reinstall resets the pins to the repo baseline.
-- The updaters only re-pin. The workflow itself — expert-first planning,
-  verifier checks, reconsult rules — lives in the agent file bodies, so an
-  existing install needs the refreshed `hybrid`, `qybrid` and `expert` agent
-  files for the workflow. No destructive reinstall required: back up the
+- The updaters run the same `AGENTS.md` merge — create when absent, keep
+  exactly one marked block, unrelated guidance preserved, same
+  malformed-marker and symlink/nonregular-destination failures — through
+  their platform helper (`merge-user-agents.sh` / `merge-user-agents.ps1`)
+  — and nothing else beyond the agent `model:` lines. The updater's link
+  guard is for managed destinations only: `AGENTS.md` and the `agents/`
+  directory the re-pins write through; no other destination path is
+  inspected.
+- An update never touches `opencode.json` — only an install overwrites it
+  — and never refreshes an agent body: the workflow itself (expert-first
+  planning, verifier checks, reconsult rules) lives in the agent file
+  bodies, which an update leaves in place, so an existing install needs
+  the refreshed `hybrid`, `qybrid` and `expert` agent files copied over
+  for the workflow. No destructive reinstall required: back up the
   installed `agents/` directory, copy the repo's `agents/hybrid.md`,
   `agents/qybrid.md` and `agents/expert.md` into it, then re-pin with the
   updaters if the target uses non-default models.
