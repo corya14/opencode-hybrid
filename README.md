@@ -9,8 +9,8 @@ root **is** the shipped configuration —
 `agents/`, `commands/`, `skills/` and `baseline.json` — and the installer
 copies it into your OpenCode config directory. There is no machine config,
 no discovery and no network access at install time. The baseline ships the
-provider registration and the MCP server definitions, but no secrets: every
-private value is interpolated from the environment at runtime.
+provider registration but no secrets: every private value is interpolated
+from the environment at runtime.
 
 ## Requirements
 
@@ -19,10 +19,6 @@ private value is interpolated from the environment at runtime.
 - A trusted local OpenAI-compatible server for the Basalt models, exported
   as `OPENAI_API_URL` — the base URL **including `/v1`** (see Runtime
   environment below).
-- `unsubscribe.py` executable on OpenCode's PATH for the unsubscribe MCP;
-  both installers warn and continue when it is missing.
-- Optional: Google OAuth client credentials for the bundled Gmail MCP
-  (`GMAIL_MCP_CLIENT_ID` / `GMAIL_MCP_CLIENT_SECRET`).
 - Python 3.10+ (stdlib only) — used only by the batch runner and its tests.
 
 ## 1. Install
@@ -41,13 +37,12 @@ then recursively copy the shipped files into it:
 - Shipped files are **overwritten**; everything else in the directory is left
   alone and nothing is deleted.
 - `baseline.json` is copied as the directory's `opencode.json`: `$schema`,
-  `default_agent: "hybrid"`, the default model `openai/gpt-6.2-sol`, the
+  `default_agent: "hybrid"`, the default model `openai/gpt-6.2-sol` and the
   `basalt` provider — six Qwen4 variants (`qwen4-35b-a3b-nvfp4` and
   `atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4` at 64k/128k/256k contexts)
-  with `baseURL` from `{env:OPENAI_API_URL}` — the `gmail` (OAuth) and
-  `unsubscribe` (local `unsubscribe.py`) MCP definitions, and one
-  `unsubscribe_*` deny rule. No literal secrets: private values are
-  `{env:...}` placeholders resolved at runtime.
+  with `baseURL` from `{env:OPENAI_API_URL}`. Provider and model only: no MCP
+  definitions. No literal secrets: private values are `{env:...}` placeholders
+  resolved at runtime.
 - Of `agents/local-mac.md`, `agents/local-lin.md` and `agents/local-win.md`,
   the one matching the current platform is installed as `agents/local.md`.
   It carries `mode: all`, so it works directly via `/local` and hybrid/qybrid
@@ -63,8 +58,7 @@ then recursively copy the shipped files into it:
   destination that is a symlink or not a regular file fail the merge. The
   destructive `opencode.json` overwrite below is unchanged.
 
-Both also refuse a config directory inside the checkout, and warn — then
-continue — when `unsubscribe.py` is not executable on PATH. Both also fail
+Both also refuse a config directory inside the checkout, and both fail
 closed on a symlink or non-directory component below the destination — the
 link guard covers managed destinations only, the outputs each installer
 writes (`AGENTS.md`, `opencode.json`, `agents/local.md` and the shipped
@@ -72,9 +66,15 @@ files) — and never inspect unrelated destination paths.
 
 **Back up first.** The copy overwrites `opencode.json` wholesale: whatever
 the old config holds — native providers, MCP servers and any other keys — is
-replaced by the baseline, which now carries its own provider and MCP blocks.
-Nothing is merged. Set the old config aside and re-add anything native the
-baseline does not carry.
+replaced by the baseline, which now carries its own provider block. Nothing
+is merged. Set the old config aside and re-add anything native the baseline
+does not carry.
+
+Mail and its companion unsubscribe integration are not bundled: the baseline
+carries no MCP definitions, neither agent is shipped, and nothing probes for
+an executable. A machine's mail routing is your own addition to the target's
+config and agent files. The `gmail_*` and `unsubscribe_*` deny rules in the
+shipped agents are defensive, not a sign either integration ships.
 
 ### What lands where
 
@@ -84,7 +84,7 @@ baseline does not carry.
   AGENTS.md            user guidance — created or merged with exactly one
                        opencode-hybrid scratch block
   agents/              hybrid, qybrid, expert, worker, verifier, scout,
-                       local (the platform variant), gmail, unsubscribe
+                       local (the platform variant)
   commands/            hybrid, qybrid, expert, local, batch, scout, review-hybrid
   skills/              complain, hybrid-orchestration — SKILL.md per skill;
                        hybrid-orchestration adds runner.py, tests/, examples/
@@ -100,9 +100,6 @@ the batch runner); none of them is stored in the repo:
   consumers: the baseline's `basalt` provider resolves its `baseURL` from
   it, and the batch runner sends its requests to it, appending
   `/chat/completions`. It replaces the former `HYBRID_BATCH_ENDPOINT`.
-- `GMAIL_MCP_CLIENT_ID` and `GMAIL_MCP_CLIENT_SECRET` — the Google OAuth
-  client credentials for the bundled Gmail MCP. Set both, start OpenCode,
-  then sign in once with `/mcps`; OpenCode keeps the tokens.
 - `HYBRID_BATCH_MODEL` — read only by the batch runner: the model ID sent
   with every item. No shipped agent pins this; agents hold their own pins.
 
@@ -129,19 +126,15 @@ and the model lines of the installed agents are re-pinned:
 | `worker`, `verifier` | the local model with `#high`, unless the entered local model already contains a `#variant` |
 
 Right after the expert prompt, the updaters ask: `Use GPT-6 Luna (OpenAI)
-for local agents, including Gmail and unsubscribe? [y/N]`. Yes re-pins every
-local agent — including `gmail` and `unsubscribe` — to `openai/gpt-6-luna`
-and skips the local model prompt; the default No retains prior behavior and
-prompts for the local model. Luna is cloud inference for the normally-local
-agents: yes moves them to OpenAI-hosted models. That is a pin, not a runtime
-authorization — the `gmail` agent still requires the active model to verify
-as the local model pinned in its frontmatter and stops before accessing mail
-otherwise — so a Luna pin does not imply Gmail will operate on the cloud.
+for local agents? [y/N]`. Yes re-pins every shipped local agent to
+`openai/gpt-6-luna` and skips the local model prompt; the default No retains
+prior behavior and prompts for the local model. Luna is cloud inference for
+the normally-local agents: yes moves them to OpenAI-hosted models.
 
-Only the `model:` lines of already-installed agent files are touched — no
-other content changes, and no agent is created. An update never touches
-`opencode.json`: only an install overwrites it. A plain reinstall resets
-the pins to the repo baseline. An update also never refreshes an agent
+Only the `model:` lines of already-installed shipped agent files are touched
+— no other content changes, and no agent is created. An update never touches
+`opencode.json`: only an install overwrites it. A plain reinstall resets the
+pins to the repo baseline. An update also never refreshes an agent
 body: the refreshed workflow bodies — expert-first planning, verifier
 checks, reconsult rules — ship in the agent files, but the updaters leave
 bodies in place, so an existing install needs the refreshed `hybrid`,
@@ -149,14 +142,22 @@ bodies in place, so an existing install needs the refreshed `hybrid`,
 destructive reinstall required: back up the installed `agents/` directory,
 copy the repo's `agents/hybrid.md`, `agents/qybrid.md` and
 `agents/expert.md` into it, then re-pin with the updaters if the target
-uses non-default models. The config directory's `AGENTS.md` is the one
-other file an update touches: the same single marked scratch block is
-created or merged there through the platform merge helper (created when
-absent, appended without markers, replaced in place when already marked;
-malformed markers or a symlink/nonregular destination fail), and nothing
-else in it changes. The updater's link guard is for managed destinations
-only — the `AGENTS.md` and the `agents/` directory it writes through — and
-no other destination path is inspected.
+uses non-default models. Re-pinning is the non-destructive path: it changes
+the shipped agents' pins and nothing else within the agent files, leaving
+your config, the agent bodies and any private agent file the repo does not
+ship in place. A reinstall instead replaces `opencode.json` and the
+matching shipped agent bodies, and copying those shared primary agent bodies
+over an installed copy replaces only those bodies — private additions to a
+shipped-named agent, mail routing included. Neither deletes unshipped local
+files: back up before overwriting and reapply your customizations after.
+The config directory's `AGENTS.md` is the one other file an update touches:
+the same single marked scratch block is created or merged there through the
+platform merge helper (created when absent, appended without markers,
+replaced in place when already marked; malformed markers or a
+symlink/nonregular destination fail), and nothing else in it changes. The
+updater's link guard is for managed destinations only — the `AGENTS.md` and
+the `agents/` directory it writes through — and no other destination path is
+inspected.
 
 ## 3. Roles
 
@@ -172,7 +173,7 @@ and "local" means `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`.
 | `/local` | `local` — the local model directly, no delegation | local |
 | `/batch` | `hybrid` + the hybrid-orchestration skill | local inference |
 | `/review-hybrid` | `hybrid` — review without editing | primary |
-| subagents | `worker` (local `#high`), `verifier` (local `#high`), `gmail`, `unsubscribe` | local |
+| subagents | `worker` (local `#high`), `verifier` (local `#high`) | local |
 
 `default_agent` stays `hybrid`, and the baseline's top-level `model` is
 `openai/gpt-6.2-sol` — the default for anything no agent pin covers. Qybrid
@@ -193,7 +194,9 @@ independently against the agreed criteria. Reconsult the expert when the
 plan materially changes or a new architectural decision arises, after two
 failed attempts, or when verification is contradictory or inconclusive;
 changes affecting security, permissions, privacy or potential data loss get
-an independent final review in a fresh expert context.
+an independent final review in a fresh expert context. The shared primary
+agents do not delegate mail; the mail exclusion stays as defense in depth for
+a machine that adds mail routing locally.
 
 ## 4. The batch runner
 
@@ -231,11 +234,10 @@ desired change — against a project hosted on GitHub.
 
 ## Scope and privacy
 
-- No credentials are stored by this repo. The baseline ships provider and
-  MCP definitions with `{env:...}` placeholders; the frontier provider auth
-  for the primary and expert models, the local base URL (`OPENAI_API_URL`),
-  the Gmail OAuth client credentials and the `/mcps` sign-in are configured
-  privately outside the repo.
+- No credentials are stored by this repo. The baseline ships the provider and
+  model definitions with `{env:...}` placeholders; the frontier provider auth
+  for the primary and expert models and the local base URL (`OPENAI_API_URL`)
+  are configured privately outside the repo.
 - The live `opencode.json` is private: beyond the baseline it may hold native
   additions and secrets. Every shipped agent denies `read`/`edit` on
   `*opencode.json*` (and `.env*`, `.git`, credential stores, databases and
@@ -243,10 +245,12 @@ desired change — against a project hosted on GitHub.
   instead, a name agents can edit.
 - Never commit or echo live config: the repo baseline is the only shareable
   form. Backups before install or reinstall are manual — the installer warns.
-- The Gmail and unsubscribe MCP definitions ship in the baseline, but the
-  Gmail MCP needs your OAuth client credentials and a `/mcps` sign-in, and
-  the unsubscribe MCP needs `unsubscribe.py` on OpenCode's PATH; nothing here
-  bundles or provisions the external services or the executable.
+- Mail and unsubscribe are private per machine, not bundled here: your
+  routing lives in your config and agent files. A reinstall replaces
+  `opencode.json` and the matching shipped agent bodies, and manually
+  copying the primary agent bodies replaces only those bodies; neither
+  deletes unshipped local files. Back up before overwriting and reapply
+  your customizations after.
 - In a Qybrid session the local agent decides what leaves the machine; the
   expert subagent is pinned to the cloud expert model and sees only the
   sanitized consultation brief — the separable engineering decision — plus
@@ -254,11 +258,9 @@ desired change — against a project hosted on GitHub.
   batch work never reach the expert at any stage. The same holds in the
   hybrid workflow.
 - Luna is cloud inference for the normally-local agents: the updater's Luna
-  option re-pins their `model:` lines, `gmail` and `unsubscribe` included.
-  Pinning is not runtime authorization — the `gmail` agent stops before
-  accessing mail unless the active model verifies as the local model pinned
-  in its frontmatter — so a Luna pin does not by itself put Gmail operations
-  on the cloud.
+  option re-pins the shipped local agents' `model:` lines. It touches pins
+  only — never a config or an agent body — so a private agent file's pin is
+  yours to change.
 
 ## Tests
 
@@ -277,8 +279,8 @@ install.sh / install.ps1 Prompt for the config dir; recursive overwrite copy;
                          platform local-*.md selected as local.md
 update.sh  / update.ps1  Same prompt; merge the scratch block; re-pin the
                          installed agents' model lines
-agents/                  hybrid, qybrid, expert, worker, verifier, scout, gmail,
-                         unsubscribe, local-mac.md, local-lin.md, local-win.md
+agents/                  hybrid, qybrid, expert, worker, verifier, scout,
+                         local-mac.md, local-lin.md, local-win.md
 commands/                hybrid, qybrid, expert, local, batch, scout, review-hybrid
 skills/                  complain, hybrid-orchestration (SKILL.md each;
                          hybrid-orchestration adds runner.py, tests/, examples/)

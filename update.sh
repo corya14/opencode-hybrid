@@ -73,7 +73,7 @@ primary=${answer:-$primary}
 printf 'Expert model [%s]: ' "$expert"
 IFS= read -r answer
 expert=${answer:-$expert}
-printf 'Use GPT-6 Luna (OpenAI) for local agents, including Gmail and unsubscribe? [y/N]: '
+printf 'Use GPT-6 Luna (OpenAI) for local agents? [y/N]: '
 IFS= read -r answer
 case $answer in
     [Yy]|[Yy][Ee][Ss]) local_model=openai/gpt-6-luna ;;
@@ -94,7 +94,7 @@ done
 # it, the update.
 sh "$src/merge-user-agents.sh" "$src/user/AGENTS.md" "$dest"
 
-for agent in hybrid expert local qybrid scout worker verifier gmail unsubscribe; do
+for agent in hybrid expert local qybrid scout worker verifier; do
     file=$agent.md
     [ -f "$file" ] && [ ! -L "$file" ] || continue
     model=$local_model

@@ -36,29 +36,5 @@
         }
       }
     }
-  },
-  "mcp": {
-    "servers": {
-      "gmail": {
-        "type": "remote",
-        "url": "https://gmailmcp.googleapis.com/mcp/v1",
-        "oauth": {
-          "client_id": "{env:GMAIL_MCP_CLIENT_ID}",
-          "client_secret": "{env:GMAIL_MCP_CLIENT_SECRET}",
-          "scope": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.labels https://www.googleapis.com/auth/gmail.modify",
-          "callback_port": 19876,
-          "redirect_uri": "http://127.0.0.1:19876/callback"
-        }
-      },
-      "unsubscribe": {
-        "type": "local",
-        "command": ["unsubscribe.py"],
-        "protocol": "legacy",
-        "codemode": false
-      }
-    }
-  },
-  "permissions": [
-    { "action": "unsubscribe_*", "resource": "*", "effect": "deny" }
-  ]
+  }
 }

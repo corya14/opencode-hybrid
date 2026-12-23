@@ -454,6 +454,27 @@ if [ -f "$DEST/agents/local.md" ] && [ -f "$DEST/agents/hybrid.md" ]; then
 else
     fail 'c35: agents not installed'
 fi
+# A fresh install ships neither mail companion agent.
+if [ ! -e "$DEST/agents/gmail.md" ] && [ ! -e "$DEST/agents/unsubscribe.md" ]; then
+    pass
+else
+    fail 'c35: mail companion agents installed'
+fi
+# The installed baseline carries no mail MCP registrations.
+if grep -Eiq 'gmail|unsubscribe' "$DEST/opencode.json"; then
+    fail 'c35: mail MCP in the installed baseline'
+else
+    pass
+fi
+# No unsubscribe PATH warning survives (the overwrite warning stays).
+case "$OUT" in
+    *unsubscribe*) fail 'c35: unsubscribe PATH warning survived' ;;
+    *) pass ;;
+esac
+case "$OUT" in
+    *'overwrites opencode.json'*) pass ;;
+    *) fail 'c35: overwrite warning missing' ;;
+esac
 
 # Test refusal only against a disposable checkout.
 probe=$WORK/checkout-probe
@@ -482,14 +503,43 @@ eq 'c37 expert pin' 'model: "openai/gpt-6.3-astra#medium"' "$(grep '^model:' "$D
 eq 'c37 worker pin' 'model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k#high"' "$(grep '^model:' "$DEST/agents/worker.md")"
 if cmp -s "$PAYLOAD" "$DEST/AGENTS.md"; then pass; else fail 'c37: AGENTS.md changed on a no-op merge'; fi
 
-# update.sh: Luna re-pins every local agent, including gmail, with #high on
-# worker/verifier; hybrid keeps the primary.
+# update.sh: Luna re-pins every shipped local agent — qybrid, local and scout
+# plain, worker/verifier with #high; hybrid keeps the primary and expert the
+# expert model. Machine-local gmail/unsubscribe companions (private additions,
+# no longer shipped) are skipped: their pins stay untouched, and the Luna
+# prompt no longer mentions them. The update also never touches
+# opencode.json: a synthetic, noncredentialed MCP entry planted in the
+# installed config survives byte-for-byte.
+printf -- '---\nmodel: "native/machine-local"\n---\n' > "$DEST/agents/gmail.md"
+printf -- '---\nmodel: "native/machine-local"\n---\n' > "$DEST/agents/unsubscribe.md"
+{ sed '$d' "$REPO/baseline.json"; printf ',\n  "mcp": {\n    "servers": {\n      "synthetic": {\n        "type": "local",\n        "command": ["synthetic-mcp.py"],\n        "protocol": "legacy",\n        "codemode": false\n      }\n    }\n  }\n}\n'; } > "$DEST/opencode.json"
+if grep -q 'synthetic-mcp.py' "$DEST/opencode.json"; then
+    pass
+else
+    fail 'c38: synthetic MCP entry missing from the fixture config'
+fi
+cp "$DEST/opencode.json" "$WORK/c38-opencode-before"
 OUT=$(printf '%s\n' "$DEST" '' '' 'y' | sh "$REPO/update.sh" 2>&1)
 RC=$?
 eq 'c38 update rc' 0 "$RC"
+if cmp -s "$WORK/c38-opencode-before" "$DEST/opencode.json"; then
+    pass
+else
+    fail 'c38: opencode.json changed during the update'
+fi
 eq 'c38 hybrid pin' 'model: "openai/gpt-6.2-sol#medium"' "$(grep '^model:' "$DEST/agents/hybrid.md")"
-eq 'c38 gmail pin' 'model: "openai/gpt-6-luna"' "$(grep '^model:' "$DEST/agents/gmail.md")"
+eq 'c38 expert pin' 'model: "openai/gpt-6.3-astra#medium"' "$(grep '^model:' "$DEST/agents/expert.md")"
+eq 'c38 qybrid pin' 'model: "openai/gpt-6-luna"' "$(grep '^model:' "$DEST/agents/qybrid.md")"
+eq 'c38 local pin' 'model: "openai/gpt-6-luna"' "$(grep '^model:' "$DEST/agents/local.md")"
+eq 'c38 scout pin' 'model: "openai/gpt-6-luna"' "$(grep '^model:' "$DEST/agents/scout.md")"
 eq 'c38 worker pin' 'model: "openai/gpt-6-luna#high"' "$(grep '^model:' "$DEST/agents/worker.md")"
+eq 'c38 verifier pin' 'model: "openai/gpt-6-luna#high"' "$(grep '^model:' "$DEST/agents/verifier.md")"
+eq 'c38 gmail untouched' 'model: "native/machine-local"' "$(grep '^model:' "$DEST/agents/gmail.md")"
+eq 'c38 unsubscribe untouched' 'model: "native/machine-local"' "$(grep '^model:' "$DEST/agents/unsubscribe.md")"
+case "$OUT" in
+    *Gmail*|*unsubscribe*) fail 'c38: Luna prompt still mentions Gmail/unsubscribe: $OUT' ;;
+    *) pass ;;
+esac
 
 # update.sh: an AGENTS.md without markers gets the block appended.
 printf 'custom guidance\n' > "$DEST/AGENTS.md"

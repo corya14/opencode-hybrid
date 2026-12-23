@@ -28,12 +28,13 @@ function Set-Text { param([string]$Path, [string]$Text) [IO.File]::WriteAllText(
 $script:Pass = 0; $script:Fail = 0; $script:NoLinks = $false
 $script:Links = [Collections.Generic.List[string]]::new()
 $script:MRc = 0; $script:MErr = ''
-$fixtureIO = @{ HostOut = ''; Answers = [Collections.Generic.Queue[string]]::new() }
+$fixtureIO = @{ HostOut = ''; Answers = [Collections.Generic.Queue[string]]::new(); Prompts = [Collections.Generic.List[string]]::new(); Warnings = [Collections.Generic.List[string]]::new() }
 
 # Host-command shadows: the scripts under test resolve these via the caller.
-function Read-Host { param([Parameter(Position = 0)][string]$Prompt) return $fixtureIO.Answers.Dequeue() }
+# Prompts and warnings are recorded so the cases can assert on them.
+function Read-Host { param([Parameter(Position = 0)][string]$Prompt) $fixtureIO.Prompts.Add($Prompt); return $fixtureIO.Answers.Dequeue() }
 function Write-Host { param([Parameter(ValueFromRemainingArguments)][object[]]$Rest) $fixtureIO.HostOut += ($Rest -join ' ') + "`n" }
-function Write-Warning { param([Parameter(Position = 0)][string]$Message) }
+function Write-Warning { param([Parameter(Position = 0)][string]$Message) $fixtureIO.Warnings.Add($Message) }
 
 function Pass { $script:Pass += 1 }
 function Fail { param([string]$Message) $script:Fail += 1; [Console]::Error.WriteLine("FAIL: $Message") }
@@ -70,6 +71,8 @@ function Invoke-Installer {
     # Runs an installer script in-process with queued answers.
     param([string]$Script, [string[]]$Answers)
     $fixtureIO.Answers.Clear()
+    $fixtureIO.Prompts.Clear()
+    $fixtureIO.Warnings.Clear()
     foreach ($a in $Answers) { $fixtureIO.Answers.Enqueue($a) }
     $fixtureIO.HostOut = ''
     $rc = 0; $err = ''
@@ -81,7 +84,7 @@ function Invoke-Installer {
 # the real checkout (no enumeration — ignored files and caches stay behind).
 $shipped = [Collections.Generic.List[string]]::new()
 foreach ($n in 'install.ps1', 'update.ps1', 'merge-user-agents.ps1', 'physical-path.ps1', 'baseline.json', 'user/AGENTS.md') { $shipped.Add($n) }
-foreach ($a in 'hybrid', 'qybrid', 'expert', 'local-mac', 'local-lin', 'local-win', 'scout', 'worker', 'verifier', 'gmail', 'unsubscribe') { $shipped.Add("agents/$a.md") }
+foreach ($a in 'hybrid', 'qybrid', 'expert', 'local-mac', 'local-lin', 'local-win', 'scout', 'worker', 'verifier') { $shipped.Add("agents/$a.md") }
 foreach ($c in 'hybrid', 'qybrid', 'expert', 'batch', 'local', 'scout', 'review-hybrid') { $shipped.Add("commands/$c.md") }
 foreach ($n in 'SKILL.md', 'runner.py', 'tests/test_runner.py', 'examples/classify.json',
                'examples/extract.json', 'examples/transform.json', 'examples/extract-items.jsonl',
@@ -112,6 +115,12 @@ try {
     }
     Eq 'parse this test' '0' (Test-Parses $PSCommandPath)
 
+    # ---- the real checkout ships neither mail companion: the fixture below
+    # is populated from an allowlist, so a stray source re-add would never
+    # reach the destination and the install checks alone would miss it ----
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo 'agents/gmail.md')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Repo 'agents/unsubscribe.md'))) { Pass } else { Fail 'source repo: mail companion agents present' }
+
     # ---- install: empty destination, copied payload, baseline, platform local agent ----
     $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($FDest)
     if ($r.Rc -ne 0) { throw "Fixture install failed: $($r.Err)" }
@@ -123,6 +132,15 @@ try {
     if ((Test-Path -LiteralPath (Join-Path $FDest 'agents/local.md')) -and
         -not (Test-Path -LiteralPath (Join-Path $FDest 'agents/local-mac.md'))) { Pass } else { Fail 'install: platform local.md wrong' }
     if (Test-Path -LiteralPath (Join-Path $FDest 'skills/hybrid-orchestration/runner.py')) { Pass } else { Fail 'install: skills missing' }
+    # A fresh install ships neither mail companion agent.
+    if (-not (Test-Path -LiteralPath (Join-Path $FDest 'agents/gmail.md')) -and
+        -not (Test-Path -LiteralPath (Join-Path $FDest 'agents/unsubscribe.md'))) { Pass } else { Fail 'install: mail companion agents present' }
+    # The installed baseline carries no mail MCP registrations.
+    if ($baselineText -notmatch '(?i)gmail|unsubscribe') { Pass } else { Fail 'baseline: mail MCP present' }
+    # No unsubscribe PATH warning survives; the overwrite warning stays.
+    $warnText = $fixtureIO.Warnings -join "`n"
+    Has 'install overwrite warning' 'overwrites opencode.json' $warnText
+    if ($warnText -notmatch '(?i)unsubscribe') { Pass } else { Fail 'install: unsubscribe PATH warning survived' }
 
     # ---- update: default answers re-pin, current block left alone ----
     $r = Invoke-Installer (Join-Path $script:FRepo 'update.ps1') @($FDest, '', '', '', '')
@@ -133,6 +151,52 @@ try {
     Has 'expert pin' 'model: "openai/gpt-6.3-astra#medium"' (Get-Text (Join-Path $FDest 'agents/expert.md'))
     Has 'worker pin' 'model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k#high"' (Get-Text (Join-Path $FDest 'agents/worker.md'))
     Eq 'baseline still' $baselineText (Get-Text (Join-Path $FDest 'opencode.json'))
+
+    # ---- Luna update: every shipped local agent re-pins — qybrid, local and
+    # scout plain, worker/verifier with #high; hybrid keeps the primary and
+    # expert the expert model. Machine-local gmail/unsubscribe companions
+    # (private additions, no longer shipped) are skipped: their pins stay.
+    # The update also never touches opencode.json: a synthetic,
+    # noncredentialed MCP entry planted in the installed config survives
+    # byte-for-byte. ----
+    Set-Text (Join-Path $FDest 'agents/gmail.md') "---`nmodel: `"native/machine-local`"`n---`n"
+    Set-Text (Join-Path $FDest 'agents/unsubscribe.md') "---`nmodel: `"native/machine-local`"`n---`n"
+    $configPath = Join-Path $FDest 'opencode.json'
+    $jsonText = [IO.File]::ReadAllText($configPath)
+    $cut = $jsonText.LastIndexOf('}')
+    $synthLines = @(
+        '  "mcp": {',
+        '    "servers": {',
+        '      "synthetic": {',
+        '        "type": "local",',
+        '        "command": ["synthetic-mcp.py"],',
+        '        "protocol": "legacy",',
+        '        "codemode": false',
+        '      }',
+        '    }',
+        '  }',
+        '}'
+    )
+    $synthJson = $jsonText.Substring(0, $cut).TrimEnd() + ",`n" + ($synthLines -join "`n") + "`n"
+    Set-Text $configPath $synthJson
+    $synthBytes = Get-Text $configPath
+    $parsedConfig = $synthJson | ConvertFrom-Json -ErrorAction Stop
+    Eq 'synthetic MCP fixture command' 'synthetic-mcp.py' $parsedConfig.mcp.servers.synthetic.command[0]
+    $r = Invoke-Installer (Join-Path $script:FRepo 'update.ps1') @($FDest, '', '', 'y')
+    Eq 'luna update rc' '0' "$($r.Rc)"
+    Eq 'luna opencode.json untouched' $synthBytes (Get-Text $configPath)
+    Has 'luna hybrid pin' 'model: "openai/gpt-6.2-sol#medium"' (Get-Text (Join-Path $FDest 'agents/hybrid.md'))
+    Has 'luna expert pin' 'model: "openai/gpt-6.3-astra#medium"' (Get-Text (Join-Path $FDest 'agents/expert.md'))
+    Has 'luna qybrid pin' 'model: "openai/gpt-6-luna"' (Get-Text (Join-Path $FDest 'agents/qybrid.md'))
+    Has 'luna local pin' 'model: "openai/gpt-6-luna"' (Get-Text (Join-Path $FDest 'agents/local.md'))
+    Has 'luna scout pin' 'model: "openai/gpt-6-luna"' (Get-Text (Join-Path $FDest 'agents/scout.md'))
+    Has 'luna worker pin' 'model: "openai/gpt-6-luna#high"' (Get-Text (Join-Path $FDest 'agents/worker.md'))
+    Has 'luna verifier pin' 'model: "openai/gpt-6-luna#high"' (Get-Text (Join-Path $FDest 'agents/verifier.md'))
+    Eq 'luna gmail untouched' 'model: "native/machine-local"' ((Get-Text (Join-Path $FDest 'agents/gmail.md')) -split "`n" | Where-Object { $_ -match '^model:' })
+    Eq 'luna unsubscribe untouched' 'model: "native/machine-local"' ((Get-Text (Join-Path $FDest 'agents/unsubscribe.md')) -split "`n" | Where-Object { $_ -match '^model:' })
+    Eq 'luna prompt' 'Use GPT-6 Luna (OpenAI) for local agents? [y/N]' ($fixtureIO.Prompts[$fixtureIO.Prompts.Count - 1])
+    $allPrompts = $fixtureIO.Prompts -join "`n"
+    if ($allPrompts -notmatch '(?i)gmail|unsubscribe') { Pass } else { Fail 'prompts: a Gmail/unsubscribe mention survived' }
 
     # ---- append: BOM + mixed EOLs + no final LF, then idempotent ----
     $agentsPath = Join-Path $FDest 'AGENTS.md'

@@ -48,7 +48,7 @@ $primary = Read-Host 'Primary model (hybrid) [openai/gpt-6.2-sol#medium]'
 if (!$primary) { $primary = 'openai/gpt-6.2-sol#medium' }
 $expert = Read-Host 'Expert model [openai/gpt-6.3-astra#medium]'
 if (!$expert) { $expert = 'openai/gpt-6.3-astra#medium' }
-$useLuna = Read-Host 'Use GPT-6 Luna (OpenAI) for local agents, including Gmail and unsubscribe? [y/N]'
+$useLuna = Read-Host 'Use GPT-6 Luna (OpenAI) for local agents? [y/N]'
 if ($useLuna -in 'y','yes') {
     $localModel = 'openai/gpt-6-luna'
 } else {
@@ -69,7 +69,7 @@ foreach ($model in $primary, $expert, $localModel) {
     -Payload (Join-Path (Join-Path $src 'user') 'AGENTS.md') `
     -TargetDir $dest
 
-foreach ($agent in 'hybrid','expert','local','qybrid','scout','worker','verifier','gmail','unsubscribe') {
+foreach ($agent in 'hybrid','expert','local','qybrid','scout','worker','verifier') {
     $file = Join-Path $agents "$agent.md"
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
     # Fail closed on a linked agent file: the entry's own attributes at the
