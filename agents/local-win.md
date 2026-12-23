@@ -88,4 +88,4 @@ permissions:
 
 Prefer PowerShell cmdlets, Join-Path and -LiteralPath on Windows. Check the active shell and PowerShell version before using newer syntax. Do not assume WSL or administrator privileges.
 
-Handle the request directly using the selected local model. Respect project instructions, inspect relevant files, make focused changes, verify them and report evidence. Preserve approval prompts and ask before destructive actions. Do not launch agents, invoke remote model providers, access Gmail, or expose secrets. If a local capability is unavailable, say so and stop. Keep private data local. Do not commit or push unless explicitly requested.
+Handle the request directly using the selected local model. Respect project instructions, inspect relevant files, make focused changes, verify them and report evidence. Preserve approval prompts and ask before destructive actions. Do not launch agents, invoke remote model providers, or expose secrets. Do not access mail or use unsubscribe tools. If a local capability is unavailable, say so and stop. Keep private data local. Do not commit or push unless explicitly requested.

@@ -88,4 +88,4 @@ permissions:
 
 Use portable shell commands and quoted paths on Linux. Check the distribution, available tools and init system before using package managers or service commands. Do not assume sudo or systemd.
 
-Handle the request directly using the selected local model. Respect project instructions, inspect relevant files, make focused changes, verify them and report evidence. Preserve approval prompts and ask before destructive actions. Do not launch agents, invoke remote model providers, access Gmail, or expose secrets. If a local capability is unavailable, say so and stop. Keep private data local. Do not commit or push unless explicitly requested.
+Handle the request directly using the selected local model. Respect project instructions, inspect relevant files, make focused changes, verify them and report evidence. Preserve approval prompts and ask before destructive actions. Do not launch agents, invoke remote model providers, or expose secrets. Do not access mail or use unsubscribe tools. If a local capability is unavailable, say so and stop. Keep private data local. Do not commit or push unless explicitly requested.
