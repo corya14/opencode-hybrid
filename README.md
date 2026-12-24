@@ -20,6 +20,9 @@ from the environment at runtime.
   as `OPENAI_API_URL` — the base URL **including `/v1`** (see Runtime
   environment below).
 - Python 3.10+ (stdlib only) — used only by the batch runner and its tests.
+- Ruby 2.6+ (stdlib JSON) on PATH — only when an existing, customized
+  `opencode.json` is actually parsed and merged at install; a fresh target
+  and a config already byte-identical to the baseline need no Ruby.
 
 ## 1. Install
 
@@ -36,13 +39,38 @@ then recursively copy the shipped files into it:
 
 - Shipped files are **overwritten**; everything else in the directory is left
   alone and nothing is deleted.
-- `baseline.json` is copied as the directory's `opencode.json`: `$schema`,
+- `opencode.json` is written from `baseline.json`: `$schema`,
   `default_agent: "hybrid"`, the default model `openai/gpt-6.2-sol` and the
   `basalt` provider — six Qwen4 variants (`qwen4-35b-a3b-nvfp4` and
   `atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4` at 64k/128k/256k contexts)
   with `baseURL` from `{env:OPENAI_API_URL}`. Provider and model only: no MCP
   definitions. No literal secrets: private values are `{env:...}` placeholders
   resolved at runtime.
+  - A fresh target (no `opencode.json` yet) gets `baseline.json` copied
+    byte-exact as `opencode.json` — no Ruby involved.
+  - An existing config byte-identical to the baseline is already up to
+    date: it is left in place — bytes and mtime untouched, no Ruby
+    involved.
+  - An existing, customized `opencode.json` is merged through the repo-root
+    helper `merge-opencode.rb`, which requires Ruby 2.6+ on PATH (stdlib
+    JSON) — Ruby is needed only for the actual parse and merge. The helper
+    is not a shipped file and is never copied into the target. It expects a
+    strict UTF-8 JSON object — an optional BOM is allowed — and refuses a
+    malformed document, duplicate keys, a managed provider container of the
+    wrong shape, or an unsafe managed path, leaving the existing config in
+    place rather than replacing it. That is the helper's document
+    validation, separate from the installers' link guard below — which fails
+    closed on an unsafe managed destination path. A `.jsonc` companion is
+    neither read nor written. The merge overwrites `$schema`,
+    `default_agent` and `model` from the baseline and preserves everything
+    else except the shipped model definitions, which are replaced wholesale
+    at their exact matching IDs: the other top-level settings and provider
+    blocks — including the legacy singular form — stay unchanged. For a
+    managed provider (currently `basalt`), missing metadata and settings are
+    filled in recursively while existing values such as `baseURL` are
+    preserved; model IDs the baseline does not ship are kept. Key names are
+    case-sensitive, unmanaged JSON values are preserved (no variable
+    expansion); formatting may change as the file is re-emitted.
 - Of `agents/local-mac.md`, `agents/local-lin.md` and `agents/local-win.md`,
   the one matching the current platform is installed as `agents/local.md`.
   It carries `mode: all`, so it works directly via `/local` and hybrid/qybrid
@@ -56,7 +84,9 @@ then recursively copy the shipped files into it:
   it has no markers, and the existing block replaced in place when there
   is one. Unrelated guidance is preserved; malformed markers and a
   destination that is a symlink or not a regular file fail the merge. The
-  destructive `opencode.json` overwrite below is unchanged.
+  `opencode.json` handling above is staged privately before this merge and
+  the shipped copies, and published after they succeed — a per-file swap,
+  not a whole-install transaction.
 
 Both also refuse a config directory inside the checkout, and both fail
 closed on a symlink or non-directory component below the destination — the
@@ -64,11 +94,13 @@ link guard covers managed destinations only, the outputs each installer
 writes (`AGENTS.md`, `opencode.json`, `agents/local.md` and the shipped
 files) — and never inspect unrelated destination paths.
 
-**Back up first.** The copy overwrites `opencode.json` wholesale: whatever
-the old config holds — native providers, MCP servers and any other keys — is
-replaced by the baseline, which now carries its own provider block. Nothing
-is merged. Set the old config aside and re-add anything native the baseline
-does not carry.
+**Back up first.** An existing `opencode.json` is merged, not replaced —
+other top-level settings, native providers, MCP servers and other keys are
+preserved, except the baseline's shipped model definitions, replaced
+wholesale at their exact matching IDs — and a refused merge leaves the file
+untouched. But the copy still overwrites the shipped `agents/`,
+`commands/` and `skills/` files: customizations inside them are replaced,
+so set the old copies aside and reapply them after. The installer warns.
 
 Mail and its companion unsubscribe integration are not bundled: the baseline
 carries no MCP definitions, neither agent is shipped, and nothing probes for
@@ -80,7 +112,9 @@ shipped agents are defensive, not a sign either integration ships.
 
 ```
 <config dir>/
-  opencode.json        copied from the repo's baseline.json (overwritten)
+  opencode.json        fresh target: byte-exact baseline.json; existing
+                       config byte-identical to it: left in place;
+                       customized config: merged via merge-opencode.rb
   AGENTS.md            user guidance — created or merged with exactly one
                        opencode-hybrid scratch block
   agents/              hybrid, qybrid, expert, worker, verifier, scout,
@@ -98,8 +132,11 @@ the batch runner); none of them is stored in the repo:
 - `OPENAI_API_URL` — the trusted local OpenAI-compatible base URL
   **including `/v1`** (e.g. `http://127.0.0.1:1234/v1`). One variable, two
   consumers: the baseline's `basalt` provider resolves its `baseURL` from
-  it, and the batch runner sends its requests to it, appending
-  `/chat/completions`. It replaces the former `HYBRID_BATCH_ENDPOINT`.
+  it — the `{env:OPENAI_API_URL}` default applies only when the target's
+  Basalt provider has no `baseURL` of its own, since a merge preserves an
+  existing value (no variable expansion) — and the batch runner sends its
+  requests to it, appending `/chat/completions`. It replaces the former
+  `HYBRID_BATCH_ENDPOINT`.
 - `HYBRID_BATCH_MODEL` — read only by the batch runner: the model ID sent
   with every item. No shipped agent pins this; agents hold their own pins.
 
@@ -133,8 +170,10 @@ the normally-local agents: yes moves them to OpenAI-hosted models.
 
 Only the `model:` lines of already-installed shipped agent files are touched
 — no other content changes, and no agent is created. An update never touches
-`opencode.json`: only an install overwrites it. A plain reinstall resets the
-pins to the repo baseline. An update also never refreshes an agent
+`opencode.json`: only an install writes it — the exact baseline on a fresh
+target, a merge over an existing customized config, left in place when an
+existing config is already byte-identical to the baseline. A plain reinstall
+resets the pins to the repo baseline. An update also never refreshes an agent
 body: the refreshed workflow bodies — expert-first planning, verifier
 checks, reconsult rules — ship in the agent files, but the updaters leave
 bodies in place, so an existing install needs the refreshed `hybrid`,
@@ -145,11 +184,13 @@ copy the repo's `agents/hybrid.md`, `agents/qybrid.md` and
 uses non-default models. Re-pinning is the non-destructive path: it changes
 the shipped agents' pins and nothing else within the agent files, leaving
 your config, the agent bodies and any private agent file the repo does not
-ship in place. A reinstall instead replaces `opencode.json` and the
-matching shipped agent bodies, and copying those shared primary agent bodies
-over an installed copy replaces only those bodies — private additions to a
-shipped-named agent, mail routing included. Neither deletes unshipped local
-files: back up before overwriting and reapply your customizations after.
+ship in place. A reinstall instead writes `opencode.json` — the exact
+baseline when the target has none or already matches it, a merge when it
+differs — and replaces the matching shipped agent bodies, and copying those
+shared primary agent bodies over an installed copy replaces only those
+bodies — private additions to a shipped-named agent, mail routing included.
+Neither deletes unshipped local files: back up before overwriting and
+reapply your customizations after.
 The config directory's `AGENTS.md` is the one other file an update touches:
 the same single marked scratch block is created or merged there through the
 platform merge helper (created when absent, appended without markers,
@@ -246,11 +287,13 @@ desired change — against a project hosted on GitHub.
 - Never commit or echo live config: the repo baseline is the only shareable
   form. Backups before install or reinstall are manual — the installer warns.
 - Mail and unsubscribe are private per machine, not bundled here: your
-  routing lives in your config and agent files. A reinstall replaces
-  `opencode.json` and the matching shipped agent bodies, and manually
-  copying the primary agent bodies replaces only those bodies; neither
-  deletes unshipped local files. Back up before overwriting and reapply
-  your customizations after.
+  routing lives in your config and agent files. A reinstall writes
+  `opencode.json` — the exact baseline when absent or already identical, a
+  merge when present and customized — and replaces the matching shipped
+  agent bodies; manually copying the
+  primary agent bodies replaces only those bodies; neither deletes
+  unshipped local files. Back up before overwriting and reapply your
+  customizations after.
 - In a Qybrid session the local agent decides what leaves the machine; the
   expert subagent is pinned to the cloud expert model and sees only the
   sanitized consultation brief — the separable engineering decision — plus
@@ -286,6 +329,9 @@ skills/                  complain, hybrid-orchestration (SKILL.md each;
                          hybrid-orchestration adds runner.py, tests/, examples/)
 merge-user-agents.sh     Scratch-block merge helper — install.sh/update.sh call
 merge-user-agents.ps1    it; install.ps1/update.ps1 call the .ps1 twin
+merge-opencode.rb        Config merge helper — the installers call it when
+                         the target already has an opencode.json that
+                         differs from the baseline; never shipped
 tests/                   Offline tests: test-merge-user-agents.sh,
                          test-install-ps1.ps1
 user/AGENTS.md           Scratch guidance block — the installers and updaters

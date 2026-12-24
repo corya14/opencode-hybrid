@@ -23,13 +23,23 @@ installed into an OpenCode config.
   at 64k/128k/256k contexts — with `baseURL` from `{env:OPENAI_API_URL}`).
   Provider and model only: no MCP definitions and no permission rules. No
   literal secrets: private values are `{env:...}` placeholders. The installer
-  copies it to the target as `opencode.json`.
+  writes it to the target as `opencode.json` — byte-exact on a fresh target,
+  merged via `merge-opencode.rb` over an existing customized config, left in
+  place when an existing config is already byte-identical to the baseline.
 - It is named `baseline.json` in the repo because every shipped agent denies
   `read`/`edit` on `*opencode.json*` — the live config can hold native
   additions and secrets — and the repo name keeps the source itself editable
   by agents. Provider and model definitions ship here; literal secrets and
   native private keys never do. Never rename it to `opencode.json` in the
   repo.
+- `merge-opencode.rb` at the repo root is the config merge helper: the
+  installers call it only when the target already has an `opencode.json`
+  that differs from the baseline — a fresh target gets `baseline.json`
+  copied byte-exact, and an existing config already byte-identical to the
+  baseline is left in place; neither path uses Ruby. It
+  is not a shipped file and is never copied into the target, and it requires
+  Ruby 2.6+ on PATH (stdlib JSON). Its merge semantics are part of the
+  installer contract below.
 - Mail and its companion unsubscribe integration are not bundled: no MCP
   definitions ship in the baseline, neither `gmail` nor `unsubscribe` is a
   shipped agent, and no install path probes for an executable. A machine's
@@ -60,12 +70,32 @@ installed into an OpenCode config.
   platform is installed as `agents/local.md` (`mode: all`; `/local` uses it
   directly and hybrid/qybrid allow it as a subagent). The other platform
   files stay in the repo.
-- Overwriting the target's `opencode.json` is destructive by design: the
-  installer warns, and whatever the old config holds — native providers, MCP
-  servers and keys — is replaced wholesale by the baseline, which ships its
-  own provider block. Nothing is merged; the user backs up first and re-adds
-  anything native the baseline does not carry — private MCP servers and mail
-  routing included.
+- The target's `opencode.json` is never replaced wholesale. A fresh target
+  gets `baseline.json` copied byte-exact — no Ruby involved. An existing
+  config byte-identical to the baseline is already up to date: it is left in
+  place — bytes and mtime untouched, no Ruby involved. An existing,
+  customized `opencode.json` is merged through the repo-root
+  `merge-opencode.rb` above; Ruby 2.6+ is needed only for the actual parse
+  and merge. The helper expects a strict UTF-8 JSON object — an optional
+  BOM is allowed — and refuses a malformed document, duplicate keys, a
+  managed provider container of the wrong shape or an unsafe managed path:
+  the merge fails without replacing the config, leaving the existing file in
+  place. That is the helper's document validation, separate from the
+  installers' link guard below — which fails closed on an unsafe managed
+  destination path. A `.jsonc` companion is neither read nor written. The
+  merge overwrites the three baseline defaults — `$schema`, `default_agent`
+  and `model` — and preserves everything else except the baseline's shipped
+  model definitions, which are replaced wholesale at their exact matching
+  IDs: the other top-level settings and provider blocks, including the
+  legacy singular form, stay unchanged; for a managed provider (currently
+  `basalt`) missing metadata and settings are filled in recursively while
+  existing values such as `baseURL` are preserved; model IDs the baseline
+  does not ship are kept. Key names are case-sensitive, unmanaged JSON
+  values are preserved (no variable expansion); formatting may change as
+  the file is re-emitted.
+- The installer still warns — back up first: the merge preserves the config,
+  but the copy overwrites the shipped `agents/`, `commands/` and `skills/`
+  files, and customizations inside them are replaced.
 - Both installers also handle the target's `AGENTS.md` through their
   platform merge helper — `merge-user-agents.sh` for `install.sh`,
   `merge-user-agents.ps1` for `install.ps1`: absent → created from
@@ -74,8 +104,10 @@ installed into an OpenCode config.
   exists afterward and unrelated guidance is preserved. Malformed markers
   — a reserved line that is not exactly a marker, duplicates, orphans,
   reversed order — and a destination that is a symlink or not a regular
-  file fail the merge. The destructive `opencode.json` overwrite above is
-  unchanged.
+  file fail the merge. The `opencode.json` merge or fresh copy above is
+  staged privately before this merge and the shipped copies, and published
+  after they succeed — the swap is atomic per file, not a whole-installer
+  transaction.
 - The fail-closed link guard is for managed destinations only: before
   anything is written, each installer preflights the destination children
   it writes — `AGENTS.md`, `opencode.json`, `agents/local.md` and every
@@ -114,23 +146,27 @@ installed into an OpenCode config.
   guard is for managed destinations only: `AGENTS.md` and the `agents/`
   directory the re-pins write through; no other destination path is
   inspected.
-- An update never touches `opencode.json` — only an install overwrites it
-  — and never refreshes an agent body: the workflow itself (expert-first
-  planning, verifier checks, reconsult rules) lives in the agent file
-  bodies, which an update leaves in place, so an existing install needs
-  the refreshed `hybrid`, `qybrid` and `expert` agent files copied over
-  for the workflow. No destructive reinstall required: back up the
-  installed `agents/` directory, copy the repo's `agents/hybrid.md`,
+- An update never touches `opencode.json` — only an install writes it: the
+  exact baseline on a fresh target, a merge over an existing customized
+  config, or left in place when an existing config is already byte-identical
+  to the baseline — and never refreshes an agent body: the workflow itself
+  (expert-first planning, verifier checks, reconsult rules) lives in the
+  agent file bodies, which an update leaves in place, so an existing
+  install needs the refreshed `hybrid`, `qybrid` and `expert` agent files
+  copied over for the workflow. No destructive reinstall required: back up
+  the installed `agents/` directory, copy the repo's `agents/hybrid.md`,
   `agents/qybrid.md` and `agents/expert.md` into it, then re-pin with the
   updaters if the target uses non-default models. Re-pinning is the
   non-destructive path: it changes the shipped agents' `model:` lines and
   nothing else within the agent files, leaving the config, the agent bodies
-  and any private unshipped agent file in place. A reinstall instead
-  replaces `opencode.json` and the matching shipped agent bodies, and
-  copying the shared primary agent bodies over an installed copy replaces
-  only those bodies — a machine's private additions to a shipped-named
-  agent, mail routing included. Neither deletes unshipped local files: back
-  up before overwriting and reapply your customizations after.
+  and any private unshipped agent file in place. A reinstall instead writes
+  `opencode.json` — the exact baseline when the target has none or already
+  matches it, a merge when it differs — and replaces the matching shipped
+  agent bodies, and copying the shared primary agent bodies over an
+  installed copy replaces only those bodies — a machine's private additions
+  to a shipped-named agent, mail routing included. Neither deletes unshipped
+  local files: back up before overwriting and reapply your customizations
+  after.
 
 ## Ownership and pins
 
@@ -138,8 +174,12 @@ installed into an OpenCode config.
   install. Commands carry **no** `model:` lines — only `agent:` and
   `subagent:` frontmatter; the agents hold the pins.
 - The target's `opencode.json` is native/private once the user adds
-  providers, MCPs, `instructions` or `agents` blocks: install overwrites it,
-  so anything native is re-added or restored from the user's backup.
+  providers, MCPs, `instructions` or `agents` blocks: an install merges into
+  it — the three baseline defaults overwritten, the shipped model
+  definitions replaced at their exact matching IDs, everything else
+  preserved — and a refused merge leaves the file untouched.
+  The shipped `agents/`, `commands/` and `skills/` files are still
+  overwritten: back up first and reapply customizations inside them.
 - Pins as shipped: `hybrid` primary — `openai/gpt-6.2-sol#medium`; `expert` —
   `openai/gpt-6.3-astra#medium`; `qybrid`, `local` (any platform variant) and
   `scout` local; `worker`/`verifier` local with `#high`. Modes: `hybrid` and

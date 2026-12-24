@@ -1,5 +1,6 @@
 # tests/test-install-ps1.ps1 — offline tests for install.ps1, update.ps1,
-# merge-user-agents.ps1 and physical-path.ps1. PowerShell 7+; no network, no
+# merge-user-agents.ps1, merge-opencode.rb and physical-path.ps1. PowerShell 7+;
+# no network, no
 # live config and no repo writes: the known shipped source names are copied by
 # hand into a disposable checkout fixture under TMPDIR (never by enumerating
 # the real checkout, so ignored files cannot leak in), and every installer case
@@ -24,6 +25,28 @@ $BOM1 = [char]0xFEFF
 # Byte-exact text helpers: Latin-1 decode (bijective byte/char map) to compare, UTF-8 without BOM to write.
 function Get-Text { param([string]$Path) return [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path)) }
 function Set-Text { param([string]$Path, [string]$Text) [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false)) }
+function New-CustomOpencodeJson {
+    # Baseline defaults changed by one non-default value plus a top-level MCP
+    # block that the merge must preserve. The existing update test's synthetic
+    # config is built from its installed baseline.
+    param([Parameter(Mandatory)][string]$Baseline)
+    $text = $Baseline -replace '"default_agent": "hybrid"', '"default_agent": "custom/old"'
+    $cut = $text.LastIndexOf('}')
+    $synthLines = @(
+        '  "mcp": {',
+        '    "servers": {',
+        '      "synthetic": {',
+        '        "type": "local",',
+        '        "command": ["synthetic-mcp.py"],',
+        '        "protocol": "legacy",',
+        '        "codemode": false',
+        '      }',
+        '    }',
+        '  }',
+        '}'
+    )
+    return $text.Substring(0, $cut).TrimEnd() + ",`n" + ($synthLines -join "`n") + "`n"
+}
 
 $script:Pass = 0; $script:Fail = 0; $script:NoLinks = $false
 $script:Links = [Collections.Generic.List[string]]::new()
@@ -83,7 +106,7 @@ function Invoke-Installer {
 # Disposable checkout fixture: only these known shipped names are copied from
 # the real checkout (no enumeration — ignored files and caches stay behind).
 $shipped = [Collections.Generic.List[string]]::new()
-foreach ($n in 'install.ps1', 'update.ps1', 'merge-user-agents.ps1', 'physical-path.ps1', 'baseline.json', 'user/AGENTS.md') { $shipped.Add($n) }
+foreach ($n in 'install.ps1', 'update.ps1', 'merge-user-agents.ps1', 'physical-path.ps1', 'merge-opencode.rb', 'baseline.json', 'user/AGENTS.md') { $shipped.Add($n) }
 foreach ($a in 'hybrid', 'qybrid', 'expert', 'local-mac', 'local-lin', 'local-win', 'scout', 'worker', 'verifier') { $shipped.Add("agents/$a.md") }
 foreach ($c in 'hybrid', 'qybrid', 'expert', 'batch', 'local', 'scout', 'review-hybrid') { $shipped.Add("commands/$c.md") }
 foreach ($n in 'SKILL.md', 'runner.py', 'tests/test_runner.py', 'examples/classify.json',
@@ -137,10 +160,75 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $FDest 'agents/unsubscribe.md'))) { Pass } else { Fail 'install: mail companion agents present' }
     # The installed baseline carries no mail MCP registrations.
     if ($baselineText -notmatch '(?i)gmail|unsubscribe') { Pass } else { Fail 'baseline: mail MCP present' }
-    # No unsubscribe PATH warning survives; the overwrite warning stays.
+    # No unsubscribe PATH warning survives; the merge-aware overwrite warning stays.
     $warnText = $fixtureIO.Warnings -join "`n"
-    Has 'install overwrite warning' 'overwrites opencode.json' $warnText
+    Has 'install merge warning' 'overwrites the shipped agents/, commands/ and skills/ files; an existing opencode.json is merged, not replaced' $warnText
     if ($warnText -notmatch '(?i)unsubscribe') { Pass } else { Fail 'install: unsubscribe PATH warning survived' }
+    Has 'baseline publish message' 'Merged ' $fixtureIO.HostOut
+    Has 'baseline publish verb' 'copied from baseline' $fixtureIO.HostOut
+
+    # ---- existing config already byte-identical to the baseline: no stage or
+    # Ruby is needed; its bytes and mtime survive a second install ----
+    $freshConfig = Join-Path $FDest 'opencode.json'
+    $freshBefore = (Get-Item -LiteralPath $freshConfig).LastWriteTimeUtc.ToString('O')
+    $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($FDest)
+    Eq 'identical baseline rc' '0' "$($r.Rc)"
+    Has 'identical baseline message' 'already up to date' $fixtureIO.HostOut
+    Eq 'identical baseline bytes' $baselineText (Get-Text $freshConfig)
+    Eq 'identical baseline mtime' $freshBefore (Get-Item -LiteralPath $freshConfig).LastWriteTimeUtc.ToString('O')
+
+    # ---- existing opencode.json: Ruby merge preserves native content, then
+    # a second install is byte-identical and does not replace the target ----
+    $MDest = Join-Path $Fix 'dest-merge'
+    [void][IO.Directory]::CreateDirectory($MDest)
+    $customJson = New-CustomOpencodeJson ([IO.File]::ReadAllText((Join-Path $script:FRepo 'baseline.json')))
+    $customPath = Join-Path $MDest 'opencode.json'
+    Set-Text $customPath $customJson
+    $customBytes = Get-Text $customPath
+    if ([Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+        & /bin/chmod 640 $customPath
+        if ($LASTEXITCODE -ne 0) { throw "Could not set custom config permissions: $customPath" }
+        if ($IsMacOS) {
+            # Plant inherited allow ACEs on the destination directory: the
+            # stage containers inherit them, and
+            # only chmod -N on Darwin removes them — a bare mode cannot.
+            & /bin/chmod +a 'group:everyone allow read,file_inherit,directory_inherit' $MDest
+            if ($LASTEXITCODE -ne 0) { throw "Could not plant inherited ACLs on $MDest" }
+        }
+    }
+    $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($MDest)
+    if ($r.Rc -ne 0) { throw "Custom-config install failed: $($r.Err)" }
+    $mergedPath = Join-Path $MDest 'opencode.json'
+    $mergedText = Get-Text $mergedPath
+    $mergedJson = [IO.File]::ReadAllText($mergedPath) | ConvertFrom-Json -ErrorAction Stop
+    Has 'custom merge message' 'Merged ' $fixtureIO.HostOut
+    Has 'custom merge verb' ': merged' $fixtureIO.HostOut
+    Eq 'custom default overwritten' 'hybrid' $mergedJson.default_agent
+    Eq 'custom MCP preserved' 'synthetic-mcp.py' $mergedJson.mcp.servers.synthetic.command[0]
+    if ($mergedText -cne $customBytes) { Pass } else { Fail 'custom config: merge did not re-emit it' }
+    if ([Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+        if ($IsMacOS) { $mergedMode = & /usr/bin/stat -f '%Lp' $mergedPath }
+        else { $mergedMode = & /usr/bin/stat -c '%a' $mergedPath }
+        if ($LASTEXITCODE -ne 0) { throw "Could not read merged config permissions: $mergedPath" }
+        Eq 'custom config mode preserved' '640' "$mergedMode"
+    }
+    # Darwin: the merged config must not carry the destination's inherited
+    # allow ACLs — the publish directory is stripped with chmod -N before
+    # cp -p carries the target's metadata onto the carrier file.
+    if ($IsMacOS) {
+        $aclLines = @(& /bin/ls -le $mergedPath)
+        if ($aclLines.Count -eq 1) { Pass } else { Fail "custom merge: inherited ACLs leaked onto the merged config: $($aclLines -join ' | ')" }
+    }
+    # A successful publication leaves no residue: the stage, the snapshot and
+    # any carrier directory are gone, only the installed tree remains.
+    $mExtras = @(Get-ChildItem -LiteralPath $MDest -Force | Where-Object { $_.Name -cne 'AGENTS.md' -and $_.Name -cne 'opencode.json' -and $_.Name -cne 'agents' -and $_.Name -cne 'commands' -and $_.Name -cne 'skills' })
+    if ($mExtras.Count -eq 0) { Pass } else { Fail "custom merge: stage/snapshot/carrier residue: $($mExtras.Name -join ', ')" }
+    $mergedBefore = (Get-Item -LiteralPath $mergedPath).LastWriteTimeUtc.ToString('O')
+    $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($MDest)
+    Eq 'custom no-op install rc' '0' "$($r.Rc)"
+    Has 'custom no-op message' 'already up to date' $fixtureIO.HostOut
+    Eq 'custom no-op bytes' $mergedText (Get-Text $mergedPath)
+    Eq 'custom no-op mtime' $mergedBefore (Get-Item -LiteralPath $mergedPath).LastWriteTimeUtc.ToString('O')
 
     # ---- update: default answers re-pin, current block left alone ----
     $r = Invoke-Installer (Join-Path $script:FRepo 'update.ps1') @($FDest, '', '', '', '')
@@ -162,22 +250,7 @@ try {
     Set-Text (Join-Path $FDest 'agents/gmail.md') "---`nmodel: `"native/machine-local`"`n---`n"
     Set-Text (Join-Path $FDest 'agents/unsubscribe.md') "---`nmodel: `"native/machine-local`"`n---`n"
     $configPath = Join-Path $FDest 'opencode.json'
-    $jsonText = [IO.File]::ReadAllText($configPath)
-    $cut = $jsonText.LastIndexOf('}')
-    $synthLines = @(
-        '  "mcp": {',
-        '    "servers": {',
-        '      "synthetic": {',
-        '        "type": "local",',
-        '        "command": ["synthetic-mcp.py"],',
-        '        "protocol": "legacy",',
-        '        "codemode": false',
-        '      }',
-        '    }',
-        '  }',
-        '}'
-    )
-    $synthJson = $jsonText.Substring(0, $cut).TrimEnd() + ",`n" + ($synthLines -join "`n") + "`n"
+    $synthJson = New-CustomOpencodeJson (Get-Text $configPath)
     Set-Text $configPath $synthJson
     $synthBytes = Get-Text $configPath
     $parsedConfig = $synthJson | ConvertFrom-Json -ErrorAction Stop
@@ -266,6 +339,66 @@ try {
     Eq 'irefuse rc' '1' "$($r.Rc)"
     Has 'irefuse message' 'malformed reserved marker line' $r.Err
     if (-not (Test-Path -LiteralPath (Join-Path $w 'commands'))) { Pass } else { Fail 'irefuse: copies ran despite refusal' }
+    $irefuseExtras = @(Get-ChildItem -LiteralPath $w -Force | Where-Object { $_.Name -cne 'AGENTS.md' })
+    if ($irefuseExtras.Count -eq 0) { Pass } else { Fail "irefuse: staged config remains: $($irefuseExtras.Name -join ', ')" }
+
+    # ---- customized config + malformed AGENTS.md: the staged merge stays
+    # unpublished, the original config stays, and no temp remains ----
+    $staged = Join-Path $Fix 'dest-staged-agents-refusal'
+    [void][IO.Directory]::CreateDirectory($staged)
+    $stagedConfig = Join-Path $staged 'opencode.json'
+    Set-Text $stagedConfig $customJson
+    Set-Text (Join-Path $staged 'AGENTS.md') $malformed
+    $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($staged)
+    Eq 'staged AGENTS refusal rc' '1' "$($r.Rc)"
+    Has 'staged AGENTS refusal message' 'malformed reserved marker line' $r.Err
+    Eq 'staged config unchanged' $customBytes (Get-Text $stagedConfig)
+    Eq 'staged AGENTS untouched' $malformed (Get-Text (Join-Path $staged 'AGENTS.md'))
+    if (-not (Test-Path -LiteralPath (Join-Path $staged 'commands'))) { Pass } else { Fail 'staged AGENTS refusal: copies ran' }
+    $stagedExtras = @(Get-ChildItem -LiteralPath $staged -Force | Where-Object { $_.Name -notin @('AGENTS.md', 'opencode.json') })
+    if ($stagedExtras.Count -eq 0) { Pass } else { Fail "staged AGENTS refusal: temps remain: $($stagedExtras.Name -join ', ')" }
+
+    # ---- invalid existing config: Ruby refuses, config stays, no install tree
+    # or protected stage/snapshot is left behind ----
+    $bad = Join-Path $Fix 'dest-invalid-config'
+    [void][IO.Directory]::CreateDirectory($bad)
+    $badPath = Join-Path $bad 'opencode.json'
+    Set-Text $badPath "{`n"
+    $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($bad)
+    Eq 'invalid config rc' '1' "$($r.Rc)"
+    Has 'invalid config message' 'merge-opencode' $r.Err
+    Eq 'invalid config bytes' "{`n" (Get-Text $badPath)
+    if (-not (Test-Path -LiteralPath (Join-Path $bad 'AGENTS.md'))) { Pass } else { Fail 'invalid config: AGENTS merge ran' }
+    if (-not (Test-Path -LiteralPath (Join-Path $bad 'commands'))) { Pass } else { Fail 'invalid config: copies ran' }
+    $badExtras = @(Get-ChildItem -LiteralPath $bad -Force | Where-Object { $_.Name -cne 'opencode.json' })
+    if ($badExtras.Count -eq 0) { Pass } else { Fail "invalid config: temp files remain: $($badExtras.Name -join ', ')" }
+
+    # ---- ruby guard: a ruby on PATH that answers with an old version fails the
+    # install before anything is staged or copied (POSIX only: the fake is an sh
+    # script); the real config stays in place and leaves no residue ----
+    if ([Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+        $fakeBin = Join-Path $Fix 'fakebin'
+        [void][IO.Directory]::CreateDirectory($fakeBin)
+        $fakeRuby = Join-Path $fakeBin 'ruby'
+        [IO.File]::WriteAllBytes($fakeRuby, [Text.Encoding]::ASCII.GetBytes("#!/bin/sh`nprintf '2.5.9'`n"))
+        & /bin/chmod 755 $fakeRuby
+        if ($LASTEXITCODE -ne 0) { throw "Could not make the fake ruby executable: $fakeRuby" }
+        $g = Join-Path $Fix 'dest-fake-ruby'
+        [void][IO.Directory]::CreateDirectory($g)
+        Set-Text (Join-Path $g 'opencode.json') $customJson
+        $savedPath = $env:PATH
+        try {
+            $env:PATH = $fakeBin + [IO.Path]::PathSeparator + $env:PATH
+            $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($g)
+        } finally {
+            $env:PATH = $savedPath
+        }
+        Eq 'fake ruby rc' '1' "$($r.Rc)"
+        Has 'fake ruby message' 'requires Ruby 2.6' $r.Err
+        Eq 'fake ruby config original' $customBytes (Get-Text (Join-Path $g 'opencode.json'))
+        $frExtras = @(Get-ChildItem -LiteralPath $g -Force | Where-Object { $_.Name -cne 'opencode.json' })
+        if ($frExtras.Count -eq 0) { Pass } else { Fail "fake ruby: residue remains: $($frExtras.Name -join ', ')" }
+    }
 
     # ---- checkout boundary: fixture root/descendant and case alias, both entrypoints ----
     $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @((Join-Path $script:FRepo 'skills'))

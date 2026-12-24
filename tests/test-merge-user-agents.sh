@@ -1,8 +1,14 @@
 #!/bin/sh
 # tests/test-merge-user-agents.sh — offline tests for merge-user-agents.sh
-# and its wiring into install.sh / update.sh. POSIX sh; no network, no live
-# config: every merge case works in its own temp directory, and the
-# installer cases install/update a temp destination from this checkout.
+# and its wiring into install.sh / update.sh, plus the opencode.json config
+# staging in install.sh: one private 0700 stage per install holds the
+# snapshot and the merge result — a fresh target gets the exact baseline
+# through a no-clobber ln (no Ruby), a config byte-identical to the baseline
+# is a no-op (no Ruby), and a customized config is merged through
+# merge-opencode.rb with the target's mode, owner and group carried onto the
+# published file through a staged carrier. POSIX sh; no network, no live
+# config: every merge case works in its own temp directory, and the installer
+# cases install/update a temp destination from this checkout.
 #
 #   sh tests/test-merge-user-agents.sh
 #
@@ -58,10 +64,30 @@ noleft() { # noleft DESC DIR — no AGENTS.md.* temps left behind
         fail "$1: temp files left behind: $(printf '%s' "$found" | tr '\n' ' ')"
     fi
 }
+nocfgleft() { # nocfgleft DESC DIR — no opencode.json.* stage/snapshot temps left behind
+    found=$(find "$2" -maxdepth 1 -name 'opencode.json.*' -print)
+    if [ -z "$found" ]; then
+        pass
+    else
+        fail "$1: config stage temps left behind: $(printf '%s' "$found" | tr '\n' ' ')"
+    fi
+}
+nlinks() {
+    case $(uname -s) in
+        Darwin) stat -f %l "$1" ;;
+        *) stat -c %h "$1" ;;
+    esac
+}
 mtime() {
     case $(uname -s) in
         Darwin) stat -f %m "$1" ;;
         *) stat -c %Y "$1" ;;
+    esac
+}
+owner_gid() {
+    case $(uname -s) in
+        Darwin) stat -f %u:%g "$1" ;;
+        *) stat -c %u:%g "$1" ;;
     esac
 }
 mkbom() { awk 'BEGIN { printf "\357\273\277" }'; }
@@ -439,7 +465,8 @@ has 'c34 message' 'usage: sh merge-user-agents.sh'
 
 # ------------------------------------------------------- installer wiring ---
 # install.sh: temp destination, AGENTS.md created from the shipped payload,
-# baseline copied, platform local agent installed.
+# the exact baseline published from the private stage, platform local agent
+# installed.
 DEST=$WORK/dest-install
 mkdir -p "$DEST"
 OUT=$(printf '%s\n' "$DEST" | sh "$REPO/install.sh" 2>&1)
@@ -449,6 +476,13 @@ has 'c35 install message' 'Installed in'
 has 'c35 merge message' 'copied from payload'
 if cmp -s "$PAYLOAD" "$DEST/AGENTS.md"; then pass; else fail 'c35: AGENTS.md not byte-for-byte the payload'; fi
 if cmp -s "$REPO/baseline.json" "$DEST/opencode.json"; then pass; else fail 'c35: opencode.json not the baseline'; fi
+# The fresh target's config is the staged baseline published with the
+# no-clobber ln: it carries the baseline file's mode and ends up a single
+# hard link once the stage side is unlinked, and no stage temp survives.
+has 'c35 config message' 'copied from baseline'
+eq 'c35 config mode' "$(ls -l "$REPO/baseline.json" | awk '{print $1}')" "$(ls -l "$DEST/opencode.json" | awk '{print $1}')"
+eq 'c35 config link count' 1 "$(nlinks "$DEST/opencode.json")"
+nocfgleft 'c35 config stage temps' "$DEST"
 if [ -f "$DEST/agents/local.md" ] && [ -f "$DEST/agents/hybrid.md" ]; then
     pass
 else
@@ -466,14 +500,14 @@ if grep -Eiq 'gmail|unsubscribe' "$DEST/opencode.json"; then
 else
     pass
 fi
-# No unsubscribe PATH warning survives (the overwrite warning stays).
+# No unsubscribe PATH warning survives (the merge warning stays).
 case "$OUT" in
     *unsubscribe*) fail 'c35: unsubscribe PATH warning survived' ;;
     *) pass ;;
 esac
 case "$OUT" in
-    *'overwrites opencode.json'*) pass ;;
-    *) fail 'c35: overwrite warning missing' ;;
+    *'opencode.json is merged'*) pass ;;
+    *) fail 'c35: merge warning missing' ;;
 esac
 
 # Test refusal only against a disposable checkout.
@@ -560,7 +594,7 @@ if cmp -s "$WORK/c39/exp" "$DEST/AGENTS.md"; then pass; else fail 'c39 bytes: cu
 # the copy's agent pins) is detectable and confined to the copy.
 CK=$WORK/checkout
 mkdir -p "$CK"
-for item in AGENTS.md baseline.json install.sh update.sh merge-user-agents.sh config-paths.sh; do
+for item in AGENTS.md baseline.json install.sh update.sh merge-user-agents.sh merge-opencode.rb config-paths.sh; do
     cp "$REPO/$item" "$CK/"
 done
 cp -R "$REPO/agents" "$CK/agents"
@@ -782,6 +816,10 @@ has 'c54 malformed update message' 'orphaned begin marker'
 if cmp -s "$d/AGENTS.md" "$WORK/c54-agents-before"; then pass; else fail 'c54 guidance changed'; fi
 if cmp -s "$d/opencode.json" "$WORK/c54-config-before"; then pass; else fail 'c54 config changed'; fi
 if cmp -s "$d/agents/hybrid.md" "$WORK/c54-hybrid-before"; then pass; else fail 'c54 pin changed'; fi
+# The install case stages the merge before the AGENTS merge refuses it (the
+# sentinel config differs from the baseline): the stage and the snapshot are
+# cleaned up on the failure and the config never reaches publication.
+nocfgleft 'c54 config stage temps' "$d"
 
 # Managed copy destinations must not redirect writes through a hard link
 # or put the copied file inside an unexpected directory.
@@ -819,6 +857,252 @@ RC=$?
 eq 'c57 physical update rc' 0 "$RC"
 eq 'c57 physical pin' 'model: "example/physical"' "$(grep '^model:' "$d/b/config/agents/hybrid.md")"
 eq 'c57 logical guidance unchanged after update' logical "$(cat "$d/a/config/AGENTS.md")"
+
+# -------------------------------------- opencode.json config staging (install) ---
+# The installer stages opencode.json privately under the destination after the
+# path preflight and publishes after the AGENTS merge and the copies.
+
+# A customized config is merged through merge-opencode.rb: the private
+# additions survive alongside the baseline, the published file carries the
+# target's mode, owner and group (444 — the carrier is made writable,
+# written through and the mode re-applied, and its uid/gid verified against
+# the target's), and no stage or snapshot temp survives.
+d=$WORK/c58-dest; mkdir -p "$d"
+cat > "$d/opencode.json" <<'EOF'
+{
+  "$schema": "https://fixture.invalid/schema",
+  "default_agent": "before",
+  "model": "fixture/old",
+  "providers": {
+    "basalt": {
+      "settings": {"baseURL": "https://fixture.invalid/v1"},
+      "models": {"qwen4-35b-a3b-nvfp4-64k": {"stale": true}, "custom": {"name": "Local"}}
+    },
+    "custom": {"models": {"example": {"name": "Custom provider"}}}
+  },
+  "mcp": {"servers": {"synthetic": {"type": "local", "command": ["synthetic-mcp.py"]}}}
+}
+EOF
+chmod 444 "$d/opencode.json"
+cp "$d/opencode.json" "$WORK/c58-opencode-before"
+OUT=$(printf '%s\n' "$d" | sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'c58 install rc' 0 "$RC"
+has 'c58 install message' 'Installed in'
+has 'c58 config message' 'opencode.json: merged'
+if grep -q 'synthetic-mcp.py' "$d/opencode.json"; then
+    pass
+else
+    fail 'c58: private MCP entry lost in the merge'
+fi
+if ruby -rjson -e '
+    actual, baseline, original = ARGV.map { |file| JSON.parse(File.binread(file)) }
+    original_names = original.fetch("providers")
+    basalt = actual.fetch("providers").fetch("basalt")
+    defaults = baseline.fetch("providers").fetch("basalt")
+    expected_models = original_names.fetch("basalt").fetch("models").merge(defaults.fetch("models"))
+    exit(%w[$schema default_agent model].all? { |key| actual[key] == baseline[key] } &&
+      basalt["models"] == expected_models &&
+      basalt["settings"] == original_names.dig("basalt", "settings") &&
+      basalt["package"] == defaults["package"] &&
+      actual.dig("providers", "custom") == original_names["custom"] &&
+      actual["mcp"] == original["mcp"])
+  ' "$d/opencode.json" "$REPO/baseline.json" "$WORK/c58-opencode-before"; then
+    pass
+else
+    fail 'c58: baseline ownership rules or custom settings not preserved'
+fi
+if cmp -s "$REPO/baseline.json" "$d/opencode.json"; then
+    fail 'c58: merged config byte-identical to the baseline (the private key must differ)'
+else
+    pass
+fi
+eq 'c58 config mode' '-r--r--r--' "$(ls -l "$d/opencode.json" | awk '{print $1}')"
+eq 'c58 config owner preserved' "$(owner_gid "$WORK/c58-opencode-before")" "$(owner_gid "$d/opencode.json")"
+nocfgleft 'c58 config stage temps' "$d"
+
+# A second install over the merged config is a no-op when the merge result
+# equals the current bytes: the file is not replaced and the mtime survives.
+m1=$(mtime "$d/opencode.json")
+sleep 2
+OUT=$(printf '%s\n' "$d" | sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'c58b second rc' 0 "$RC"
+has 'c58b second message' 'already up to date'
+m2=$(mtime "$d/opencode.json")
+eq 'c58b mtime untouched' "$m1" "$m2"
+eq 'c58b mode still carried' '-r--r--r--' "$(ls -l "$d/opencode.json" | awk '{print $1}')"
+if grep -q 'synthetic-mcp.py' "$d/opencode.json"; then
+    pass
+else
+    fail 'c58b: private MCP entry lost on the second install'
+fi
+nocfgleft 'c58b config stage temps' "$d"
+
+# A permissions-only edit after the carrier was copied must not be undone.
+d=$WORK/config-permission-race; mkdir -p "$d" "$WORK/race-bin"
+cp "$WORK/c58-opencode-before" "$d/opencode.json"
+chmod 640 "$d/opencode.json"
+cat > "$WORK/race-bin/cp" <<'EOF'
+#!/bin/sh
+/bin/cp "$@" || exit
+case ${3-} in */pub/opencode.json) chmod 600 "$2" ;; esac
+EOF
+chmod +x "$WORK/race-bin/cp"
+OUT=$(printf '%s\n' "$d" | PATH="$WORK/race-bin:$PATH" sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'concurrent permission edit rc' 1 "$RC"
+has 'concurrent permission edit diagnostic' 'permissions or file identity changed'
+eq 'concurrent permission edit preserved' '-rw-------' "$(ls -l "$d/opencode.json" | awk '{print $1}')"
+if cmp -s "$WORK/c58-opencode-before" "$d/opencode.json"; then
+    pass
+else
+    fail 'config replaced despite concurrent permission edit'
+fi
+nocfgleft 'concurrent permission edit temps' "$d"
+
+# A malformed opencode.json is refused by the merge before any content is
+# written: the config stays in place, no AGENTS.md or agents/ is created and
+# no stage or snapshot temp survives.
+d=$WORK/c59-dest; mkdir -p "$d"
+printf '{"sentinel":true' > "$d/opencode.json"
+cp "$d/opencode.json" "$WORK/c59-before"
+OUT=$(printf '%s\n' "$d" | sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'c59 rc' 1 "$RC"
+has 'c59 message' 'merge-opencode.rb failed'
+case "$OUT" in
+    *'Installed in'*) fail 'c59: install completed despite the refusal' ;;
+    *) pass ;;
+esac
+if cmp -s "$WORK/c59-before" "$d/opencode.json"; then
+    pass
+else
+    fail 'c59: the config was replaced despite the refusal'
+fi
+if [ ! -e "$d/AGENTS.md" ]; then
+    pass
+else
+    fail 'c59: AGENTS.md written despite the refusal'
+fi
+if [ ! -e "$d/agents" ]; then
+    pass
+else
+    fail 'c59: agents written despite the refusal'
+fi
+nocfgleft 'c59 config stage temps' "$d"
+
+# The shared parser must not silently collapse keys or round private values.
+d=$WORK/config-parser; mkdir -p "$d"
+cfg_refused() {
+    desc=$1
+    printf '%s' "$2" > "$d/snapshot"
+    printf '%s' untouched > "$d/stage"
+    OUT=$(ruby "$REPO/merge-opencode.rb" "$REPO/baseline.json" "$d/snapshot" "$d/stage" 2>&1)
+    RC=$?
+    eq "$desc rc" 1 "$RC"
+    eq "$desc stage unchanged" untouched "$(cat "$d/stage")"
+    case "$OUT" in
+        *fixture-private*) fail "$desc echoed input" ;;
+        'merge-opencode: '*) pass ;;
+        *) fail "$desc did not emit a merge diagnostic" ;;
+    esac
+}
+cfg_refused 'duplicate decoded key' '{"fixture-private":1,"\u0066ixture-private":2}'
+cfg_refused 'inline comment' '{"fixture-private": /* ignored by some parsers */ 1}'
+cfg_refused 'trailing comma' '{"fixture-private":1,}'
+cfg_refused 'wrong provider container' '{"providers":{"basalt":{"models":null}}}'
+cfg_refused 'lone surrogate' '{"fixture-private":"\uDC00"}'
+cfg_refused 'mispaired surrogate' '{"fixture-private":"\uD800\u0041"}'
+{ mkbom; cat <<'EOF'
+{"int":98765432109876543210987654321,"val":1.234567890123456789e-120,"glyph":"\uD83D\uDE00\uF900"}
+EOF
+} > "$d/snapshot"
+OUT=$(ruby "$REPO/merge-opencode.rb" "$REPO/baseline.json" "$d/snapshot" "$d/stage" 2>&1)
+RC=$?
+eq 'exact number and Unicode merge rc' 0 "$RC"
+if grep -qF '98765432109876543210987654321' "$d/stage" &&
+   grep -qF '1.234567890123456789e-120' "$d/stage" &&
+   ruby -rjson -e 'exit(JSON.parse(File.binread(ARGV[0]))["glyph"] == "\u{1F600}\uF900")' "$d/stage"; then
+    pass
+else
+    fail 'parser changed exact numbers or Unicode values'
+fi
+
+# A PATH without ruby: the tool symlinks below are the ones the installer and
+# the AGENTS merge use; ruby is deliberately not among them.
+noruby=$WORK/noruby-bin; mkdir -p "$noruby"
+for tool in sh dirname uname stat find cp mkdir mktemp cat cmp mv ln rm rmdir chmod awk dd od head tail tr wc; do
+    tp=$(command -v "$tool" 2>/dev/null) || tp=''
+    if [ -n "$tp" ]; then
+        ln -s "$tp" "$noruby/$tool"
+    fi
+done
+
+# A config byte-identical to the baseline is a no-op with no Ruby on PATH:
+# the snapshot inside the stage decides it, no merge runs, the bytes and the
+# mtime stay, and the stage is cleaned up with the snapshot inside it.
+d=$WORK/c60-dest; mkdir -p "$d"
+cp "$REPO/baseline.json" "$d/opencode.json"
+m1=$(mtime "$d/opencode.json")
+sleep 2
+OUT=$(printf '%s\n' "$d" | PATH="$noruby" sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'c60 rc' 0 "$RC"
+has 'c60 message' 'already up to date'
+if cmp -s "$REPO/baseline.json" "$d/opencode.json"; then
+    pass
+else
+    fail 'c60: the identical config was rewritten'
+fi
+m2=$(mtime "$d/opencode.json")
+eq 'c60 mtime untouched' "$m1" "$m2"
+nocfgleft 'c60 config stage temps' "$d"
+
+# A customized config with no Ruby on PATH is refused before the merge
+# result is staged: the config stays in place, no AGENTS.md is created and
+# the stage and snapshot are cleaned up with nothing left behind.
+d=$WORK/c61-dest; mkdir -p "$d"
+printf '{"sentinel":true}\n' > "$d/opencode.json"
+cp "$d/opencode.json" "$WORK/c61-before"
+OUT=$(printf '%s\n' "$d" | PATH="$noruby" sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'c61 rc' 1 "$RC"
+has 'c61 message' 'Ruby 2.6+'
+if cmp -s "$WORK/c61-before" "$d/opencode.json"; then
+    pass
+else
+    fail 'c61: the config changed despite the refusal'
+fi
+if [ ! -e "$d/AGENTS.md" ]; then
+    pass
+else
+    fail 'c61: AGENTS.md written despite the refusal'
+fi
+nocfgleft 'c61 config stage temps' "$d"
+
+# Ruby 2.5 on the PATH is refused too: merge-opencode.rb requires 2.6+.
+fakebin=$WORK/fakebin; mkdir -p "$fakebin"
+printf '#!/bin/sh\nprintf 2.5.9\n' > "$fakebin/ruby"
+chmod +x "$fakebin/ruby"
+d=$WORK/c62-dest; mkdir -p "$d"
+printf '{"sentinel":true}\n' > "$d/opencode.json"
+cp "$d/opencode.json" "$WORK/c62-before"
+OUT=$(printf '%s\n' "$d" | PATH="$fakebin:$PATH" sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'c62 rc' 1 "$RC"
+has 'c62 message' 'Ruby 2.6+'
+if cmp -s "$WORK/c62-before" "$d/opencode.json"; then
+    pass
+else
+    fail 'c62: the config changed despite the refusal'
+fi
+if [ ! -e "$d/AGENTS.md" ]; then
+    pass
+else
+    fail 'c62: AGENTS.md written despite the refusal'
+fi
+nocfgleft 'c62 config stage temps' "$d"
 
 # ------------------------------------------------------------------ tally ---
 echo "merge-user-agents tests: $PASS passed, $FAIL failed"
