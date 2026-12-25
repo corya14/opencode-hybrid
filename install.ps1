@@ -137,9 +137,11 @@ function Assert-ConfigFile {
 }
 
 function Assert-Ruby {
-    # The only no-Ruby paths are a fresh target and an existing config already
-    # byte-identical to the baseline. Check before staging so a machine without
-    # a usable Ruby 2.6+ fails closed with the installer's own diagnostic.
+    # The Unix PowerShell merge path — a Windows host resolves Ruby, python
+    # and python3 through Resolve-MergeInterpreter instead. The only no-Ruby
+    # paths are a fresh target and an existing config already byte-identical
+    # to the baseline. Check before staging so a machine without a usable
+    # Ruby 2.6+ fails closed with the installer's own diagnostic.
     $ruby = Get-Command ruby -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
     if ($null -eq $ruby) {
@@ -162,6 +164,97 @@ function Assert-Ruby {
         Install-Die "merge-opencode.rb requires Ruby 2.6+; found $version."
     }
     return $ruby.Source
+}
+
+function Probe-Interpreter {
+    # Runs one resolved interpreter Application with its version probe and
+    # returns @{ Ok; Version } when the probe answers with exactly a
+    # major.minor token, otherwise @{ Ok = $false; Reason }. Safe against an
+    # absent, unlaunchable or old interpreter and against a Windows Store
+    # alias stub: the error preference and the native-command error
+    # preference are relaxed for the call (a stub writing to stderr must not
+    # be promoted to a terminating error), the probe's stderr is captured
+    # with its stdout, and only an exact version token on a zero exit counts
+    # — anything else is a reason to skip the candidate, never an exception.
+    param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string[]]$ProbeArgs)
+    $savedEap = $ErrorActionPreference
+    $savedNative = $PSNativeCommandUseErrorActionPreference
+    $out = $null
+    try {
+        $ErrorActionPreference = 'Continue'
+        $PSNativeCommandUseErrorActionPreference = $false
+        $out = & $Exe @ProbeArgs 2>&1
+    } catch {
+        return @{ Ok = $false; Reason = 'could not be launched' }
+    } finally {
+        $ErrorActionPreference = $savedEap
+        $PSNativeCommandUseErrorActionPreference = $savedNative
+    }
+    if ($LASTEXITCODE -ne 0) {
+        return @{ Ok = $false; Reason = "the version probe failed (exit $LASTEXITCODE)" }
+    }
+    $text = ((@($out | ForEach-Object { if ($_ -is [string]) { $_ } else { "$_" } }) -join "`n").Trim())
+    if ($text -match '^(\d+)\.(\d+)(?:\.\d+)?$') {
+        return @{ Ok = $true; Version = "$($Matches[1]).$($Matches[2])" }
+    }
+    return @{ Ok = $false; Reason = 'an unexpected version probe' }
+}
+
+function Resolve-MergeInterpreter {
+    # Windows merge interpreters, in preference order: a usable Ruby 2.6+,
+    # then python, then python3. Every candidate is resolved through every
+    # Application match of its name on PATH — a Windows Store alias may
+    # shadow the real executable, so every match is probed in PATH order and
+    # only a name whose every match is unusable moves on to the next name.
+    # The first usable match wins and runs its helper; nothing is retried
+    # after the merge itself is invoked — a refused merge from the selected
+    # helper fails the install.
+    $specs = @(
+        [pscustomobject]@{
+            Kind = 'ruby'; Names = @('ruby'); Helper = 'merge-opencode.rb'
+            ProbeArgs = @('-e', 'print RUBY_VERSION'); Min = '2.6'; MinMajor = 2; MinMinor = 6
+        },
+        [pscustomobject]@{
+            Kind = 'python'; Names = @('python', 'python3'); Helper = 'merge-opencode.py'
+            # No quote and no percent in the probe code: Windows PowerShell 5.1's
+            # legacy native argv passing mangles both, so chr(46) joins the parts.
+            ProbeArgs = @('-I', '-c', 'import sys;print(chr(46).join(map(str,sys.version_info[:2])))')
+            Min = '3.10'; MinMajor = 3; MinMinor = 10
+        }
+    )
+    $findings = [Collections.Generic.List[string]]::new()
+    foreach ($spec in $specs) {
+        foreach ($name in $spec.Names) {
+            # Every Application match of the name on PATH, in PATH order: a
+            # Store alias may shadow the real executable, so all matches are
+            # probed and only a name whose every match is unusable moves on.
+            $cmds = @(Get-Command -Name $name -CommandType Application -All -ErrorAction SilentlyContinue)
+            if ($cmds.Count -eq 0) {
+                $findings.Add("${name}: not found on PATH")
+            } else {
+                foreach ($cmd in $cmds) {
+                    $probe = Probe-Interpreter -Exe $cmd.Source -ProbeArgs $spec.ProbeArgs
+                    if (-not $probe.Ok) {
+                        $findings.Add("$name ($($cmd.Source)): $($probe.Reason)")
+                        continue
+                    }
+                    $vp = $probe.Version.Split('.')
+                    $major = 0; $minor = 0
+                    [void][int]::TryParse($vp[0], [ref]$major)
+                    [void][int]::TryParse($vp[1], [ref]$minor)
+                    if ($major -lt $spec.MinMajor -or
+                        ($major -eq $spec.MinMajor -and $minor -lt $spec.MinMinor)) {
+                        $findings.Add("$name ($($cmd.Source)): version $($probe.Version) is below $($spec.Min)+")
+                        continue
+                    }
+                    return @{ Kind = $spec.Kind; Path = $cmd.Source; Helper = $spec.Helper }
+                }
+            }
+        }
+    }
+    Install-Die ("A customized opencode.json is merged through merge-opencode.rb (Ruby 2.6+) or " +
+        "merge-opencode.py (Python 3.10+); no usable interpreter was found on PATH: " +
+        ($findings -join '; ') + '.')
 }
 
 function Get-UnixConfigStamp {
@@ -235,31 +328,38 @@ foreach ($rel in $managed) {
 # AGENTS.md or any shipped copy is written; publish it after those writes.
 # Three cases:
 #   - no existing config: the exact baseline is staged byte-for-byte through
-#     a CreateNew file and published with a no-clobber Move; no Ruby;
-#   - existing config byte-identical to the baseline: no stage and no Ruby;
+#     a CreateNew file and published with a no-clobber Move; no helper;
+#   - existing config byte-identical to the baseline: no stage and no helper;
 #     publication rechecks the target and preserves its bytes and mtime;
-#   - existing customized config: Ruby 2.6+ is required — checked before
-#     anything is staged. The bytes are snapshotted privately and the root
-#     CLI merges them into a protected stage created before Ruby receives it:
+#   - existing customized config: a merge helper is required — resolved and
+#     checked before anything is staged. The bytes are snapshotted privately
+#     and the root CLI merges them into a protected stage created before the
+#     interpreter receives it:
 #
 #       ruby merge-opencode.rb BASELINE SNAPSHOT PRECREATED_STAGE
+#       python -I merge-opencode.py BASELINE SNAPSHOT PRECREATED_STAGE
 #
-# The merged stage is compared byte-for-byte with the snapshot and identical
-# output is a no-op. Publication keeps the target's metadata. Windows: the
-# stage carries the target's ACL (copied when it was created) into the
-# File.Replace. Unix: a chmod alone on the stage could lose the target's
-# owner, group or a restrictive ACL, so the merged bytes go through a carrier
-# — a private 0700 directory holds a cp -p of the target whose owner and
-# group are verified against the target's (fail closed when cp -p could not
-# carry them), the merged bytes are written through it and the target's mode
-# is re-applied. The live target is rechecked and compared against the
-# snapshot immediately before the replacement, on both platforms and after
-# any carrier work. On Darwin a bare 0600/0700 cannot remove ACLs inherited
-# from the destination directory, so the stage and snapshot containers and
-# the carrier directory are stripped with chmod -N before private bytes
-# enter them. Every stage, snapshot and container directory is removed by
-# try/finally if AGENTS, a copy, Ruby or publication fails; the snapshot is
-# retained until then, so a successful publication leaves no residue either.
+#     Windows resolves the interpreter first: a usable Ruby 2.6+, then
+#     python, then python3 — the first usable one runs its helper, and a
+#     refused merge is never retried through another. Unix PowerShell stays
+#     Ruby-only. The merged stage is compared byte-for-byte with the snapshot
+#     and identical output is a no-op. Publication keeps the target's
+#     metadata. Windows: the stage carries the target's ACL (copied when it
+#     was created) into the File.Replace. Unix: a chmod alone on the stage
+#     could lose the target's owner, group or a restrictive ACL, so the
+#     merged bytes go through a carrier — a private 0700 directory holds a
+#     cp -p of the target whose owner and group are verified against the
+#     target's (fail closed when cp -p could not carry them), the merged
+#     bytes are written through it and the target's mode is re-applied. The
+#     live target is rechecked and compared against the snapshot immediately
+#     before the replacement, on both platforms and after any carrier work.
+#     On Darwin a bare 0600/0700 cannot remove ACLs inherited from the
+#     destination directory, so the stage and snapshot containers and the
+#     carrier directory are stripped with chmod -N before private bytes
+#     enter them. Every stage, snapshot and container directory is removed by
+#     try/finally if AGENTS, a copy, the interpreter or publication fails;
+#     the snapshot is retained until then, so a successful publication leaves
+#     no residue either.
 $configTarget = Join-Path $dest 'opencode.json'
 $baselinePath = Join-Path $src 'baseline.json'
 $configStage = $null
@@ -281,15 +381,29 @@ try {
             $configPublish = 'identical'
         } else {
             $configPublish = 'merged'
-            $rubyPath = Assert-Ruby
+            if ($IsWinHost) {
+                # Windows: a usable Ruby 2.6+, then python, then python3 —
+                # resolved and probed before anything is staged, and the
+                # first usable one runs its helper; a refused merge is never
+                # retried through another interpreter.
+                $interp = Resolve-MergeInterpreter
+            } else {
+                # Unix PowerShell stays Ruby-only: the merge and the security
+                # metadata stamp before publication both go through Ruby.
+                $interp = @{ Kind = 'ruby'; Path = Assert-Ruby; Helper = 'merge-opencode.rb' }
+            }
             if ($IsWinHost) {
                 $configSecurity = (Get-Acl -LiteralPath $configTarget).Sddl
             }
             $configSnapshot = New-ProtectedStageFile `
                 -Original $configTarget -Suffix 'snapshot' -Text $snapshotText -ProtectExisting
             $configStage = New-ProtectedStageFile -Original $configTarget -Suffix 'stage' -ProtectExisting
-            $mergeHelper = Join-Path $src 'merge-opencode.rb'
-            $null = & $rubyPath $mergeHelper $baselinePath $configSnapshot $configStage
+            $mergeHelper = Join-Path $src $interp.Helper
+            if ($interp.Kind -ceq 'python') {
+                $null = & $interp.Path -I $mergeHelper $baselinePath $configSnapshot $configStage
+            } else {
+                $null = & $interp.Path $mergeHelper $baselinePath $configSnapshot $configStage
+            }
             $mergeRc = $LASTEXITCODE
             if ($mergeRc -ne 0) {
                 Install-Die "merge-opencode failed (exit $mergeRc): $mergeHelper"
@@ -365,7 +479,7 @@ try {
                 # Reuse the private stage directory: it was created
                 # exclusively and any inherited Darwin ACL was removed.
                 Assert-ConfigFile -Path $configTarget
-                $configSecurity = Get-UnixConfigStamp -RubyPath $rubyPath -Path $configTarget
+                $configSecurity = Get-UnixConfigStamp -RubyPath $interp.Path -Path $configTarget
                 $carrier = Join-Path ([IO.Path]::GetDirectoryName($configStage)) 'publish.json'
                 & /bin/cp -p $configTarget $carrier
                 if ($LASTEXITCODE -ne 0) { Install-Die "cannot carry $configTarget's metadata into the publish directory" }
@@ -405,7 +519,7 @@ try {
                     Install-Die 'cannot preserve the destination opencode.json security settings.'
                 }
             } else {
-                $currentSecurity = Get-UnixConfigStamp -RubyPath $rubyPath -Path $configTarget
+                $currentSecurity = Get-UnixConfigStamp -RubyPath $interp.Path -Path $configTarget
             }
             if ($currentSecurity -cne $configSecurity) {
                 Install-Die 'the destination opencode.json permissions or file identity changed during the merge.'

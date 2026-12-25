@@ -19,10 +19,13 @@ from the environment at runtime.
 - A trusted local OpenAI-compatible server for the Basalt models, exported
   as `OPENAI_API_URL` — the base URL **including `/v1`** (see Runtime
   environment below).
-- Python 3.10+ (stdlib only) — used only by the batch runner and its tests.
+- Python 3.10+ (stdlib only) — the batch runner and its tests, plus the
+  Windows installer's config-merge fallback when no usable Ruby is on PATH.
 - Ruby 2.6+ (stdlib JSON) on PATH — only when an existing, customized
-  `opencode.json` is actually parsed and merged at install; a fresh target
-  and a config already byte-identical to the baseline need no Ruby.
+  `opencode.json` is actually parsed and merged at install: `install.sh`
+  (and `install.ps1` on a Unix platform) require it, and Windows
+  `install.ps1` tries it first before falling back to Python. A fresh
+  target and a config already byte-identical to the baseline need neither.
 
 ## 1. Install
 
@@ -47,20 +50,25 @@ then recursively copy the shipped files into it:
   definitions. No literal secrets: private values are `{env:...}` placeholders
   resolved at runtime.
   - A fresh target (no `opencode.json` yet) gets `baseline.json` copied
-    byte-exact as `opencode.json` — no Ruby involved.
+    byte-exact as `opencode.json` — no merge helper involved.
   - An existing config byte-identical to the baseline is already up to
-    date: it is left in place — bytes and mtime untouched, no Ruby
-    involved.
-  - An existing, customized `opencode.json` is merged through the repo-root
-    helper `merge-opencode.rb`, which requires Ruby 2.6+ on PATH (stdlib
-    JSON) — Ruby is needed only for the actual parse and merge. The helper
-    is not a shipped file and is never copied into the target. It expects a
-    strict UTF-8 JSON object — an optional BOM is allowed — and refuses a
-    malformed document, duplicate keys, a managed provider container of the
-    wrong shape, or an unsafe managed path, leaving the existing config in
-    place rather than replacing it. That is the helper's document
-    validation, separate from the installers' link guard below — which fails
-    closed on an unsafe managed destination path. A `.jsonc` companion is
+    date: it is left in place — bytes and mtime untouched, no merge
+    helper involved.
+  - An existing, customized `opencode.json` is merged through a repo-root
+    merge helper — `merge-opencode.rb` (Ruby 2.6+, stdlib JSON) or
+    `merge-opencode.py` (Python 3.10+, stdlib) — needed only for the actual
+    parse and merge. `install.sh`, and `install.ps1` on a Unix platform,
+    stay Ruby-only; the Windows `install.ps1` tries a usable Ruby 2.6+
+    first, then `python`, then `python3`, and stops at the first usable
+    interpreter — a merge that the selected helper refuses is never retried
+    through another one. Neither helper is a shipped file and neither is
+    ever copied into the target. A helper expects a strict UTF-8 JSON
+    object — an optional BOM is allowed — and refuses a malformed document,
+    duplicate keys, a managed provider container of the wrong shape, or an
+    unsafe managed path, leaving the existing config in place rather than
+    replacing it. That is the helper's document validation, separate from
+    the installers' link guard below — which fails closed on an unsafe
+    managed destination path. A `.jsonc` companion is
     neither read nor written. The merge overwrites `$schema`,
     `default_agent` and `model` from the baseline and preserves everything
     else except the shipped model definitions, which are replaced wholesale
@@ -114,7 +122,9 @@ shipped agents are defensive, not a sign either integration ships.
 <config dir>/
   opencode.json        fresh target: byte-exact baseline.json; existing
                        config byte-identical to it: left in place;
-                       customized config: merged via merge-opencode.rb
+                       customized config: merged via a repo-root merge
+                       helper — merge-opencode.rb, or merge-opencode.py
+                       on Windows without a usable Ruby
   AGENTS.md            user guidance — created or merged with exactly one
                        opencode-hybrid scratch block
   agents/              hybrid, qybrid, expert, worker, verifier, scout,
@@ -242,8 +252,9 @@ a machine that adds mail routing locally.
 ## 4. The batch runner
 
 `skills/hybrid-orchestration/runner.py` is a deterministic, resumable JSONL
-batch runner for the local endpoint — the only Python in this design, besides
-its tests:
+batch runner for the local endpoint. The Python in this design is the runner
+— plus its tests — and the repo-root config-merge helper `merge-opencode.py`
+(stdlib 3.10+ only):
 
 - Export the trusted endpoint and model before running: `OPENAI_API_URL` —
   the same local base URL (including `/v1`) the `basalt` provider uses — and
@@ -312,6 +323,7 @@ From the repo root, offline — no network, no live config:
 ```sh
 sh tests/test-merge-user-agents.sh
 pwsh -NoProfile -File tests/test-install-ps1.ps1
+python3 tests/test-merge-opencode.py   # Windows: py -3
 ```
 
 ## Repository layout
@@ -329,11 +341,13 @@ skills/                  complain, hybrid-orchestration (SKILL.md each;
                          hybrid-orchestration adds runner.py, tests/, examples/)
 merge-user-agents.sh     Scratch-block merge helper — install.sh/update.sh call
 merge-user-agents.ps1    it; install.ps1/update.ps1 call the .ps1 twin
-merge-opencode.rb        Config merge helper — the installers call it when
-                         the target already has an opencode.json that
-                         differs from the baseline; never shipped
+merge-opencode.rb        Config merge helpers — the installers call them
+merge-opencode.py        when the target already has an opencode.json that
+                         differs from the baseline (Windows install.ps1
+                         falls back to the .py when no usable Ruby is on
+                         PATH); never shipped
 tests/                   Offline tests: test-merge-user-agents.sh,
-                         test-install-ps1.ps1
+                         test-install-ps1.ps1, test-merge-opencode.py
 user/AGENTS.md           Scratch guidance block — the installers and updaters
                          create or merge it into the config dir's AGENTS.md
                          (created when absent, never blindly copied over)

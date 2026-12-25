@@ -1,6 +1,6 @@
 # tests/test-install-ps1.ps1 — offline tests for install.ps1, update.ps1,
-# merge-user-agents.ps1, merge-opencode.rb and physical-path.ps1. PowerShell 7+;
-# no network, no
+# merge-user-agents.ps1, merge-opencode.rb, merge-opencode.py and
+# physical-path.ps1. PowerShell 7+; no network, no
 # live config and no repo writes: the known shipped source names are copied by
 # hand into a disposable checkout fixture under TMPDIR (never by enumerating
 # the real checkout, so ignored files cannot leak in), and every installer case
@@ -12,7 +12,11 @@
 #
 # Exits 0 when every case passes, 1 otherwise: one FAIL line per failure
 # (stderr) and a final tally (stdout). Link-dependent cases skip (with a note)
-# where the host cannot create symlinks.
+# where the host cannot create symlinks. The Windows full-fixture integration
+# cases run only on a Windows host (a note says so otherwise); the
+# interpreter-selection cases after them run on any host: the installer's
+# selection functions are extracted through the parser AST and exercised
+# against platform-appropriate fake interpreters.
 
 $ErrorActionPreference = 'Continue'
 $Repo = Split-Path -Parent $PSScriptRoot
@@ -49,6 +53,7 @@ function New-CustomOpencodeJson {
 }
 
 $script:Pass = 0; $script:Fail = 0; $script:NoLinks = $false
+$script:FallbackRan = $false
 $script:Links = [Collections.Generic.List[string]]::new()
 $script:MRc = 0; $script:MErr = ''
 $fixtureIO = @{ HostOut = ''; Answers = [Collections.Generic.Queue[string]]::new(); Prompts = [Collections.Generic.List[string]]::new(); Warnings = [Collections.Generic.List[string]]::new() }
@@ -103,10 +108,162 @@ function Invoke-Installer {
     return @{ Rc = $rc; Err = $err }
 }
 
+function Get-FunctionText {
+    # The exact text of the named function definitions of a script file,
+    # found through the parser AST (never by line pattern). Used to exercise
+    # the installer's interpreter-selection functions on any host.
+    param([string]$Path, [string[]]$Names)
+    $tokens = $null; $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errs)
+    $out = [Collections.Generic.List[string]]::new()
+    foreach ($name in $Names) {
+        $found = $ast.FindAll(
+            { param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -ceq $name },
+            $true)
+        if ($found.Count -ne 1) {
+            throw "expected exactly one function $name in $Path (found $($found.Count))"
+        }
+        $out.Add($found[0].Extent.Text)
+    }
+    return $out -join "`n"
+}
+
+# The installer's selection functions, extracted through the parser AST and
+# dot-sourced once so every section can exercise them directly on any host
+# (the Windows interpreter discovery below reuses Probe-Interpreter with the
+# installer's own probe arguments). $isWin gates the platform branches.
+$isWin = [Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+$selText = Get-FunctionText (Join-Path $Repo 'install.ps1') `
+    @('Install-Die', 'Probe-Interpreter', 'Resolve-MergeInterpreter')
+. ([scriptblock]::Create($selText))
+# The python probe code is extracted from the installer's own source — the
+# selection cases exercise the shipped string, not a duplicate of it. It must
+# hold no quote and no percent: Windows PowerShell 5.1's legacy native argv
+# passing mangles both.
+if ($selText -match "-c',\s*'([^']+)'") { $pyCode = $Matches[1] } else { $pyCode = '' }
+if ($pyCode -and $pyCode -notmatch '["%]') { Pass } else { Fail 'python probe code: extractable and free of quote/percent' }
+$pyProbeArgs = @('-I', '-c', $pyCode)
+
+# One fake POSIX interpreter for every selection case: its behavior comes
+# from the sibling <name>.mode file — line 1 the mode (usable, stub, reject
+# or noise) and line 2 the version answer. Only parameter expansions and
+# builtins run before the merge copy, so a stripped PATH cannot break the
+# fake. A merge invocation (ruby: HELPER BASELINE SNAPSHOT STAGE, python:
+# -I HELPER BASELINE SNAPSHOT STAGE) logs itself and copies the snapshot
+# onto the stage — a no-op merge — or exits 1 (reject) after logging.
+$FakeShBody = @'
+#!/bin/sh
+me="${0%/*}/${0##*/}"
+{ IFS= read -r mode; IFS= read -r version; } < "$me.mode"
+if [ "$mode" = "stub" ]; then
+  if [ "$2" = "-c" ]; then
+    printf 'Python was not found; run without arguments to install from the Microsoft Store.\n' >&2
+    exit 9009
+  fi
+elif [ "$mode" = "noise" ]; then
+  if [ "$1" = "-e" ] || [ "$2" = "-c" ]; then
+    printf 'not a version\n'
+    exit 0
+  fi
+fi
+if [ "$1" = "-e" ] || [ "$2" = "-c" ]; then
+  printf '%s\n' "$version"
+  exit 0
+fi
+log="${0%/*}/calls.log"
+printf '%s %s\n' "${0##*/}" "$*" >> "$log"
+if [ "$mode" = "reject" ]; then
+  exit 1
+fi
+if [ "$1" = "-I" ]; then /bin/cp "$4" "$5"; else /bin/cp "$3" "$4"; fi
+'@
+
+function Set-FakeSh {
+    # Writes one fake POSIX interpreter and its mode file into $Dir.
+    param([string]$Dir, [string]$Name, [string]$ModeText)
+    $path = Join-Path $Dir $Name
+    [IO.File]::WriteAllText($path, "$FakeShBody`n", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText("$path.mode", $ModeText, [Text.UTF8Encoding]::new($false))
+    & /bin/chmod 755 $path
+    if ($LASTEXITCODE -ne 0) { throw "Could not make the fake interpreter executable: $path" }
+}
+
+function Set-FakeGarbage {
+    # A POSIX Application that cannot be executed: executable, no shebang,
+    # non-binary content — the kernel refuses it, so the probe either fails
+    # to launch or fails its probe, depending on the host's exec handling.
+    param([string]$Dir, [string]$Name)
+    $path = Join-Path $Dir $Name
+    [IO.File]::WriteAllText($path, "not an interpreter`n", [Text.UTF8Encoding]::new($false))
+    & /bin/chmod 755 $path
+    if ($LASTEXITCODE -ne 0) { throw "Could not make the fake garbage executable: $path" }
+}
+
+function Set-FakeInterp {
+    # Writes one fake interpreter into $Dir under its resolved name and returns
+    # that path: a POSIX sh script plus its <name>.mode sibling, or a Windows
+    # .cmd. The probe answer depends on the name's probe shape — a ruby fake
+    # answers -e CODE with $Version; a python fake answers -I -c CODE with
+    # $Version. A merge invocation (ruby: HELPER BASELINE SNAPSHOT STAGE,
+    # python: -I HELPER BASELINE SNAPSHOT STAGE) logs itself and copies the
+    # snapshot onto the stage — a no-op merge — or exits 1 (reject) without
+    # writing the stage. Modes:
+    #   usable       — the probe answers $Version; the merge is a no-op copy
+    #   reject       — the probe answers $Version, but the merge exits 1
+    #   stub         — the probe writes to stderr and exits nonzero (a Windows
+    #                  Store alias); never usable
+    #   noise        — the probe answers with a non-version token on a zero exit
+    #   unlaunchable — Windows: a zero-byte .exe the probe cannot launch;
+    #                  POSIX: an executable non-binary file the kernel refuses
+    param(
+        [string]$Dir,
+        [Parameter(Mandatory)][string]$Name,
+        [ValidateSet('usable', 'reject', 'stub', 'noise', 'unlaunchable')]
+        [string]$Mode = 'usable',
+        [string]$Version
+    )
+    if ($isWin) {
+        if ($Mode -ceq 'unlaunchable') {
+            $exe = Join-Path $Dir "$Name.exe"
+            [IO.File]::WriteAllBytes($exe, [byte[]]@())
+            return $exe
+        }
+        $isRuby = $Name -ceq 'ruby'
+        $keyLine = if ($isRuby) { 'if /I "%~1"=="-e" (' } else { 'if /I "%~2"=="-c" (' }
+        $copyLine = if ($isRuby) { 'copy /y "%~3" "%~4" >nul' } else { 'copy /y "%~4" "%~5" >nul' }
+        if ($Mode -ceq 'stub') {
+            $probeLines = @(
+                '  1>&2 echo Python was not found; run without arguments to install from the Microsoft Store.'
+                '  exit /b 9009'
+            )
+        } else {
+            $answer = if ($Mode -ceq 'noise') { 'not a version' } else { $Version }
+            $probeLines = @("  echo $answer", '  exit /b 0')
+        }
+        $logLine = '>>"%~dp0calls.log" echo {0} %*' -f $Name
+        $tailLines = if ($Mode -ceq 'reject') {
+            @($logLine, 'exit /b 1')
+        } else {
+            @($logLine, $copyLine, 'exit /b 0')
+        }
+        $body = (@('@echo off', $keyLine) + $probeLines + @(')') + $tailLines + @('')) -join "`r`n"
+        $exe = Join-Path $Dir "$Name.cmd"
+        [IO.File]::WriteAllText($exe, $body, [Text.Encoding]::ASCII)
+        return $exe
+    }
+    $path = Join-Path $Dir $Name
+    if ($Mode -ceq 'unlaunchable') {
+        $null = Set-FakeGarbage $Dir $Name
+    } else {
+        $null = Set-FakeSh $Dir $Name "$Mode`n$Version"
+    }
+    return $path
+}
+
 # Disposable checkout fixture: only these known shipped names are copied from
 # the real checkout (no enumeration — ignored files and caches stay behind).
 $shipped = [Collections.Generic.List[string]]::new()
-foreach ($n in 'install.ps1', 'update.ps1', 'merge-user-agents.ps1', 'physical-path.ps1', 'merge-opencode.rb', 'baseline.json', 'user/AGENTS.md') { $shipped.Add($n) }
+foreach ($n in 'install.ps1', 'update.ps1', 'merge-user-agents.ps1', 'physical-path.ps1', 'merge-opencode.rb', 'merge-opencode.py', 'baseline.json', 'user/AGENTS.md') { $shipped.Add($n) }
 foreach ($a in 'hybrid', 'qybrid', 'expert', 'local-mac', 'local-lin', 'local-win', 'scout', 'worker', 'verifier') { $shipped.Add("agents/$a.md") }
 foreach ($c in 'hybrid', 'qybrid', 'expert', 'batch', 'local', 'scout', 'review-hybrid') { $shipped.Add("commands/$c.md") }
 foreach ($n in 'SKILL.md', 'runner.py', 'tests/test_runner.py', 'examples/classify.json',
@@ -376,13 +533,10 @@ try {
     # ---- ruby guard: a ruby on PATH that answers with an old version fails the
     # install before anything is staged or copied (POSIX only: the fake is an sh
     # script); the real config stays in place and leaves no residue ----
-    if ([Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+    if (-not $isWin) {
         $fakeBin = Join-Path $Fix 'fakebin'
         [void][IO.Directory]::CreateDirectory($fakeBin)
-        $fakeRuby = Join-Path $fakeBin 'ruby'
-        [IO.File]::WriteAllBytes($fakeRuby, [Text.Encoding]::ASCII.GetBytes("#!/bin/sh`nprintf '2.5.9'`n"))
-        & /bin/chmod 755 $fakeRuby
-        if ($LASTEXITCODE -ne 0) { throw "Could not make the fake ruby executable: $fakeRuby" }
+        $null = Set-FakeInterp $fakeBin 'ruby' 'usable' '2.5.9'
         $g = Join-Path $Fix 'dest-fake-ruby'
         [void][IO.Directory]::CreateDirectory($g)
         Set-Text (Join-Path $g 'opencode.json') $customJson
@@ -398,6 +552,311 @@ try {
         Eq 'fake ruby config original' $customBytes (Get-Text (Join-Path $g 'opencode.json'))
         $frExtras = @(Get-ChildItem -LiteralPath $g -Force | Where-Object { $_.Name -cne 'opencode.json' })
         if ($frExtras.Count -eq 0) { Pass } else { Fail "fake ruby: residue remains: $($frExtras.Name -join ', ')" }
+    }
+
+    # ---- Windows full-fixture integration: a customized config is merged
+    # through a real Python 3.10+ — discovered on the host's real PATH (every
+    # Application match of python, then python3, probed in order; a Store
+    # alias may shadow the real executable) — and shimmed behind a python.cmd
+    # on a controlled PATH that hides the host's other interpreters. The real
+    # cases exercise the whole Windows merge path end-to-end (first install,
+    # custom preservation with an ACL carry, malformed refusal); where
+    # discovery finds no real Python 3.10+, a note says so and the offline
+    # .cmd fakes below carry the selection and invocation contract the fakes
+    # alone can pin down (nothing usable fails closed; a refused merge is
+    # never retried). ----
+    if ($isWin) {
+        $script:FallbackRan = $true
+        $savedPath = $env:PATH
+        try {
+            # Discovery: the first usable Python 3.10+ across every Application
+            # match of python, then python3, on the host's real PATH.
+            $realPy = $null
+            foreach ($name in 'python', 'python3') {
+                foreach ($cmd in @(Get-Command -Name $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
+                    $probe = Probe-Interpreter -Exe $cmd.Source -ProbeArgs $pyProbeArgs
+                    if (-not $probe.Ok) { continue }
+                    $vp = $probe.Version.Split('.')
+                    $maj = 0; $min = 0
+                    [void][int]::TryParse($vp[0], [ref]$maj)
+                    [void][int]::TryParse($vp[1], [ref]$min)
+                    if ($maj -gt 3 -or ($maj -eq 3 -and $min -ge 10)) { $realPy = $cmd.Source; break }
+                }
+                if ($realPy) { break }
+            }
+            if ($realPy) {
+                # One controlled directory holding a shim that forwards to the
+                # real executable: the installer resolves and launches through
+                # the shim, and no other interpreter can leak in.
+                $shim = Join-Path $Fix 'winwin-shim'
+                [void][IO.Directory]::CreateDirectory($shim)
+                [IO.File]::WriteAllText((Join-Path $shim 'python.cmd'),
+                    "@echo off`r`n`"$realPy`" %*`r`n", [Text.Encoding]::ASCII)
+
+                # --- first install: the exact baseline is staged and published
+                # with an empty PATH directory — no usable interpreter anywhere,
+                # which a fresh target and an identical config never need to
+                # resolve — and a second install is a byte-identical no-op with
+                # mtime intact ---
+                $w = Join-Path $Fix 'winwin-fresh'
+                [void][IO.Directory]::CreateDirectory($w)
+                $emptyBin = Join-Path $Fix 'winwin-empty-bin'
+                [void][IO.Directory]::CreateDirectory($emptyBin)
+                $env:PATH = $emptyBin
+                $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($w)
+                Eq 'winwin fresh rc' '0' "$($r.Rc)"
+                Has 'winwin fresh installed' 'Installed in' $fixtureIO.HostOut
+                Has 'winwin fresh baseline verb' 'copied from baseline' $fixtureIO.HostOut
+                $wConfig = Join-Path $w 'opencode.json'
+                Eq 'winwin fresh baseline bytes' $baselineText (Get-Text $wConfig)
+                $wMtime = (Get-Item -LiteralPath $wConfig).LastWriteTimeUtc.ToString('O')
+                $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($w)
+                Eq 'winwin fresh no-op rc' '0' "$($r.Rc)"
+                Has 'winwin fresh no-op message' 'already up to date' $fixtureIO.HostOut
+                Eq 'winwin fresh no-op bytes' $baselineText (Get-Text $wConfig)
+                Eq 'winwin fresh no-op mtime' $wMtime (Get-Item -LiteralPath $wConfig).LastWriteTimeUtc.ToString('O')
+
+                # --- custom preservation: the real helper merges the customized
+                # config (baseline defaults overwritten, native MCP block
+                # preserved), the target's ACL is carried onto the stage and
+                # back through the publication, no residue remains, and a second
+                # install is a byte-identical no-op with mtime intact ---
+                $w = Join-Path $Fix 'winwin-merge'
+                [void][IO.Directory]::CreateDirectory($w)
+                $wConfig = Join-Path $w 'opencode.json'
+                Set-Text $wConfig $customJson
+                # A planted, non-inherited ACE: the publication must carry the
+                # target's security settings, not merely the destination's.
+                $acl = Get-Acl -LiteralPath $wConfig
+                $sid = [Security.Principal.SecurityIdentifier]::new(
+                    [Security.Principal.WellKnownSidType]::AuthenticatedUsers, $null)
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                    $sid,
+                    [Security.AccessControl.FileSystemRights]::ReadAndExecute,
+                    [Security.AccessControl.InheritanceFlags]::None,
+                    [Security.AccessControl.PropagationFlags]::None,
+                    [Security.AccessControl.AccessControlType]::Allow))
+                Set-Acl -LiteralPath $wConfig -AclObject $acl
+                $aclBefore = (Get-Acl -LiteralPath $wConfig).Sddl
+                $env:PATH = $shim
+                $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($w)
+                Eq 'winwin merge rc' '0' "$($r.Rc)"
+                Has 'winwin merge verb' ': merged' $fixtureIO.HostOut
+                $mergedText = Get-Text $wConfig
+                $mergedJson = [IO.File]::ReadAllText($wConfig) | ConvertFrom-Json -ErrorAction Stop
+                Eq 'winwin merge default overwritten' 'hybrid' $mergedJson.default_agent
+                Eq 'winwin merge MCP preserved' 'synthetic-mcp.py' $mergedJson.mcp.servers.synthetic.command[0]
+                if ($mergedText -cne $customJson) { Pass } else { Fail 'winwin merge: the helper did not re-emit the config' }
+                Eq 'winwin merge ACL preserved' $aclBefore (Get-Acl -LiteralPath $wConfig).Sddl
+                $wExtras = @(Get-ChildItem -LiteralPath $w -Force | Where-Object { $_.Name -cne 'AGENTS.md' -and $_.Name -cne 'opencode.json' -and $_.Name -cne 'agents' -and $_.Name -cne 'commands' -and $_.Name -cne 'skills' })
+                if ($wExtras.Count -eq 0) { Pass } else { Fail "winwin merge: stage/snapshot residue: $($wExtras.Name -join ', ')" }
+                $wMtime = (Get-Item -LiteralPath $wConfig).LastWriteTimeUtc.ToString('O')
+                $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($w)
+                Eq 'winwin merge no-op rc' '0' "$($r.Rc)"
+                Has 'winwin merge no-op message' 'already up to date' $fixtureIO.HostOut
+                Eq 'winwin merge no-op bytes' $mergedText (Get-Text $wConfig)
+                Eq 'winwin merge no-op mtime' $wMtime (Get-Item -LiteralPath $wConfig).LastWriteTimeUtc.ToString('O')
+
+                # --- a malformed config: the real helper refuses (exit 1), the
+                # config stays in place, no AGENTS merge or copy ran and no
+                # stage/snapshot residue remains ---
+                $w = Join-Path $Fix 'winwin-malformed'
+                [void][IO.Directory]::CreateDirectory($w)
+                $wConfig = Join-Path $w 'opencode.json'
+                Set-Text $wConfig "{`n"
+                $env:PATH = $shim
+                $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($w)
+                Eq 'winwin malformed rc' '1' "$($r.Rc)"
+                Has 'winwin malformed message' 'merge-opencode failed (exit 1)' $r.Err
+                Has 'winwin malformed helper' 'merge-opencode.py' $r.Err
+                Eq 'winwin malformed bytes' "{`n" (Get-Text $wConfig)
+                if (-not (Test-Path -LiteralPath (Join-Path $w 'AGENTS.md'))) { Pass } else { Fail 'winwin malformed: AGENTS merge ran' }
+                if (-not (Test-Path -LiteralPath (Join-Path $w 'commands'))) { Pass } else { Fail 'winwin malformed: copies ran' }
+                $wExtras = @(Get-ChildItem -LiteralPath $w -Force | Where-Object { $_.Name -cne 'opencode.json' })
+                if ($wExtras.Count -eq 0) { Pass } else { Fail "winwin malformed: residue remains: $($wExtras.Name -join ', ')" }
+            } else {
+                [Console]::Out.WriteLine('note: no real Python 3.10+ was found on PATH; the Windows real-Python cases were skipped (fakes only)')
+            }
+
+            # --- nothing usable: an old Ruby and a Store-style stub python are
+            # the only candidates (python3 is absent), so the install fails
+            # closed with its own diagnostic before anything is staged; the
+            # config stays in place, no AGENTS merge or copy ran and no residue
+            # remains ---
+            $bin = Join-Path $Fix 'winwin-bin-none'
+            [void][IO.Directory]::CreateDirectory($bin)
+            $null = Set-FakeInterp $bin 'ruby' 'usable' '2.5.9'
+            $null = Set-FakeInterp $bin 'python' 'stub'
+            $w = Join-Path $Fix 'winwin-none'
+            [void][IO.Directory]::CreateDirectory($w)
+            $wConfig = Join-Path $w 'opencode.json'
+            Set-Text $wConfig $customJson
+            $env:PATH = $bin
+            $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($w)
+            Eq 'winwin none rc' '1' "$($r.Rc)"
+            Has 'winwin none diagnostic' 'no usable interpreter' $r.Err
+            Has 'winwin none: ruby too old' 'below 2.6+' $r.Err
+            Has 'winwin none: alias probe' 'exit 9009' $r.Err
+            Has 'winwin none: python3 absent' 'python3: not found on PATH' $r.Err
+            Eq 'winwin none config' $customBytes (Get-Text $wConfig)
+            if (-not (Test-Path -LiteralPath (Join-Path $w 'AGENTS.md'))) { Pass } else { Fail 'winwin none: AGENTS merge ran' }
+            if (-not (Test-Path -LiteralPath (Join-Path $w 'commands'))) { Pass } else { Fail 'winwin none: copies ran' }
+            $wExtras = @(Get-ChildItem -LiteralPath $w -Force | Where-Object { $_.Name -cne 'opencode.json' })
+            if ($wExtras.Count -eq 0) { Pass } else { Fail "winwin none: residue remains: $($wExtras.Name -join ', ')" }
+
+            # --- a refused merge is never retried: the selected python's merge
+            # exits 1 even though a usable python3 sits behind it on PATH, the
+            # install fails, the config stays in place with no stage or snapshot
+            # residue, and exactly one fake was invoked — python, never the
+            # python3 fallback ---
+            $bin = Join-Path $Fix 'winwin-bin-reject'
+            [void][IO.Directory]::CreateDirectory($bin)
+            $null = Set-FakeInterp $bin 'python' 'reject' '3.11'
+            $null = Set-FakeInterp $bin 'python3' 'usable' '3.12'
+            $w = Join-Path $Fix 'winwin-reject'
+            [void][IO.Directory]::CreateDirectory($w)
+            $wConfig = Join-Path $w 'opencode.json'
+            Set-Text $wConfig $customJson
+            $env:PATH = $bin
+            $r = Invoke-Installer (Join-Path $script:FRepo 'install.ps1') @($w)
+            Eq 'winwin reject rc' '1' "$($r.Rc)"
+            Has 'winwin reject message' 'merge-opencode failed (exit 1)' $r.Err
+            Has 'winwin reject helper' 'merge-opencode.py' $r.Err
+            Eq 'winwin reject config' $customBytes (Get-Text $wConfig)
+            if (-not (Test-Path -LiteralPath (Join-Path $w 'AGENTS.md'))) { Pass } else { Fail 'winwin reject: AGENTS merge ran' }
+            $wExtras = @(Get-ChildItem -LiteralPath $w -Force | Where-Object { $_.Name -cne 'opencode.json' })
+            if ($wExtras.Count -eq 0) { Pass } else { Fail "winwin reject: stage/snapshot residue: $($wExtras.Name -join ', ')" }
+            $logLines = @((Get-Text (Join-Path $bin 'calls.log')) -split "`r?`n" | Where-Object { $_ })
+            Eq 'winwin reject: one merge attempt' '1' "$($logLines.Count)"
+            Has 'winwin reject: python ran' 'python -I' ($logLines -join "`n")
+            Has 'winwin reject: helper' 'merge-opencode.py' ($logLines -join "`n")
+            if (($logLines -join "`n") -cmatch '(?m)^python3 ') { Fail 'winwin reject: the python3 fallback also ran' } else { Pass }
+        } finally {
+            $env:PATH = $savedPath
+        }
+    }
+
+    # ---- interpreter selection on any host: the installer's Probe-Interpreter
+    # and Resolve-MergeInterpreter (dot-sourced above) are exercised against
+    # platform-appropriate fake interpreters — the probe's own answers,
+    # precedence, multi-match PATH order, old/stubbed/noise/unlaunchable skips
+    # and the refusal diagnostic. The Windows-only integration above stays
+    # Windows-only; the fakes never run a helper, so neither merge helper is
+    # needed. ----
+    # The Store-alias stub fakes exit 9009; a POSIX shell masks the exit
+    # status to the low byte (9009 -band 0xFF = 49), so the probe reports
+    # the masked code on a non-Windows host.
+    $stubExit = if ($isWin) { 9009 } else { 9009 -band 0xFF }
+
+    # --- the probe's own answers, as data ---
+    $probeCases = @(
+        @{ Name = 'pyu'; Mode = 'usable'; Version = '3.11'; Ok = $true; Answer = '3.11' },
+        @{ Name = 'pyo'; Mode = 'usable'; Version = '2.5.9'; Ok = $true; Answer = '2.5' },
+        @{ Name = 'pys'; Mode = 'stub'; Ok = $false; Answer = "the version probe failed (exit $stubExit)" },
+        @{ Name = 'pyn'; Mode = 'noise'; Ok = $false; Answer = 'an unexpected version probe' },
+        @{ Name = 'pyl'; Mode = 'unlaunchable'; Ok = $false; AnswerAny = $true }
+    )
+    $bin = Join-Path $Fix 'sel-probe'
+    [void][IO.Directory]::CreateDirectory($bin)
+    foreach ($case in $probeCases) {
+        $exe = Set-FakeInterp $bin $case.Name $case.Mode $case.Version
+        $probe = Probe-Interpreter -Exe $exe -ProbeArgs $pyProbeArgs
+        $desc = "sel probe $($case.Name)"
+        if ($probe.Ok -ne $case.Ok) {
+            Fail "${desc}: ok [$($probe.Ok)] expected [$($case.Ok)] ($($probe.Reason))"
+        } elseif ($case.ContainsKey('AnswerAny')) {
+            if ($probe.Reason) { Pass } else { Fail "${desc}: not ok but no reason" }
+        } elseif ($probe.Ok) {
+            Eq "${desc} version" $case.Answer $probe.Version
+        } else {
+            Eq "${desc} reason" $case.Answer $probe.Reason
+        }
+    }
+
+    $savedPath = $env:PATH
+    try {
+
+        # --- selection, as data: each case's bins are planted on a controlled
+        # PATH (in order) and the resolver's answer is compared. Winner = the
+        # name whose fake must be resolved, From = which bin directory it lives
+        # in. A case without a Winner must fail with its diagnostics. ---
+        $selCases = @(
+            @{
+                Desc = 'a usable Ruby alone wins, with its own helper'
+                Bins = @( [pscustomobject]@{ Dir = 'sel-ruby'; Fakes = @( @{ Name = 'ruby'; Mode = 'usable'; Version = '3.2.2' } ) } )
+                Winner = 'ruby'; Kind = 'ruby'; Helper = 'merge-opencode.rb'
+            },
+            @{
+                Desc = 'python beats python3; an absent ruby is not an error'
+                Bins = @( [pscustomobject]@{ Dir = 'sel-pyover3'; Fakes = @(
+                    @{ Name = 'python'; Mode = 'usable'; Version = '3.11' },
+                    @{ Name = 'python3'; Mode = 'usable'; Version = '3.12' } ) } )
+                Winner = 'python'; Kind = 'python'; Helper = 'merge-opencode.py'
+            },
+            @{
+                Desc = 'an old Ruby and a stubbed python are skipped for the usable python3'
+                Bins = @( [pscustomobject]@{ Dir = 'sel-skip'; Fakes = @(
+                    @{ Name = 'ruby'; Mode = 'usable'; Version = '2.5.9' },
+                    @{ Name = 'python'; Mode = 'stub' },
+                    @{ Name = 'python3'; Mode = 'usable'; Version = '3.11' } ) } )
+                Winner = 'python3'; Kind = 'python'; Helper = 'merge-opencode.py'
+            },
+            @{
+                Desc = 'a Store-style stub python in the first PATH directory does not hide the usable python in the second: every Application match of a name is probed in PATH order before the next name is tried'
+                Bins = @(
+                    [pscustomobject]@{ Dir = 'sel-multidir-stub'; Fakes = @( @{ Name = 'python'; Mode = 'stub' } ) },
+                    [pscustomobject]@{ Dir = 'sel-multidir-real'; Fakes = @( @{ Name = 'python'; Mode = 'usable'; Version = '3.11' } ) }
+                )
+                Winner = 'python'; Kind = 'python'; Helper = 'merge-opencode.py'; From = 1
+            },
+            @{
+                Desc = 'nothing usable — the refusal diagnostic names every candidate and its reason'
+                Bins = @( [pscustomobject]@{ Dir = 'sel-none'; Fakes = @(
+                    @{ Name = 'ruby'; Mode = 'usable'; Version = '2.5.9' },
+                    @{ Name = 'python'; Mode = 'stub' },
+                    @{ Name = 'python3'; Mode = 'usable'; Version = '3.9' } ) } )
+                Fails = @(
+                    'no usable interpreter',
+                    'version 2.5 is below 2.6+',
+                    "exit $stubExit",
+                    'version 3.9 is below 3.10+'
+                )
+            },
+            @{
+                Desc = 'absent names are reported as not found'
+                Bins = @( [pscustomobject]@{ Dir = 'sel-absent'; Fakes = @( @{ Name = 'python3'; Mode = 'stub' } ) } )
+                Fails = @(
+                    'no usable interpreter',
+                    'ruby: not found on PATH',
+                    'python: not found on PATH'
+                )
+            }
+        )
+        foreach ($case in $selCases) {
+            $dirs = @()
+            foreach ($b in $case.Bins) {
+                $bin = Join-Path $Fix $b.Dir
+                [void][IO.Directory]::CreateDirectory($bin)
+                foreach ($f in $b.Fakes) { $null = Set-FakeInterp $bin $f.Name $f.Mode $f.Version }
+                $dirs += $bin
+            }
+            $env:PATH = $dirs -join [IO.Path]::PathSeparator
+            $desc = "sel $($case.Desc)"
+            if ($case.ContainsKey('Winner') -and $case.Winner) {
+                $sel = Resolve-MergeInterpreter
+                Eq "$desc kind" $case.Kind $sel.Kind
+                Eq "$desc helper" $case.Helper $sel.Helper
+                $leaf = if ($isWin) { "$($case.Winner).cmd" } else { $case.Winner }
+                $from = if ($case.ContainsKey('From')) { $case.From } else { 0 }
+                Eq "$desc path" (Join-Path $dirs[$from] $leaf) $sel.Path
+            } else {
+                $thrown = ''
+                try { $null = Resolve-MergeInterpreter } catch { $thrown = "$($_.Exception.Message)" }
+                foreach ($needle in $case.Fails) { Has "$desc diagnostic" $needle $thrown }
+            }
+        }
+    } finally {
+        $env:PATH = $savedPath
     }
 
     # ---- checkout boundary: fixture root/descendant and case alias, both entrypoints ----
@@ -431,6 +890,7 @@ try {
 
     [Console]::Out.WriteLine("test-install-ps1: $script:Pass passed, $script:Fail failed")
     if ($script:NoLinks) { [Console]::Out.WriteLine('note: the host could not create a symlink; link cases were skipped') }
+    if (-not $script:FallbackRan) { [Console]::Out.WriteLine('note: the Windows full-fixture integration cases were skipped (non-Windows host)') }
 } finally {
     # Unlink every created symlink first (all live inside $Fix), then remove
     # the fixture and any alias tree a late refusal might have created.

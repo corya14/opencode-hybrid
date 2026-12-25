@@ -24,22 +24,29 @@ installed into an OpenCode config.
   Provider and model only: no MCP definitions and no permission rules. No
   literal secrets: private values are `{env:...}` placeholders. The installer
   writes it to the target as `opencode.json` — byte-exact on a fresh target,
-  merged via `merge-opencode.rb` over an existing customized config, left in
-  place when an existing config is already byte-identical to the baseline.
+  merged via a repo-root merge helper (`merge-opencode.rb`, or
+  `merge-opencode.py` on the Windows fallback) over an existing customized
+  config, left in place when an existing config is already byte-identical to
+  the baseline.
 - It is named `baseline.json` in the repo because every shipped agent denies
   `read`/`edit` on `*opencode.json*` — the live config can hold native
   additions and secrets — and the repo name keeps the source itself editable
   by agents. Provider and model definitions ship here; literal secrets and
   native private keys never do. Never rename it to `opencode.json` in the
   repo.
-- `merge-opencode.rb` at the repo root is the config merge helper: the
-  installers call it only when the target already has an `opencode.json`
-  that differs from the baseline — a fresh target gets `baseline.json`
-  copied byte-exact, and an existing config already byte-identical to the
-  baseline is left in place; neither path uses Ruby. It
-  is not a shipped file and is never copied into the target, and it requires
-  Ruby 2.6+ on PATH (stdlib JSON). Its merge semantics are part of the
-  installer contract below.
+- The config merge helpers at the repo root are `merge-opencode.rb`
+  (Ruby 2.6+, stdlib JSON) and `merge-opencode.py` (Python 3.10+, stdlib),
+  with the same strict merge contract: the installers call them only when
+  the target already has an `opencode.json` that differs from the baseline
+  — a fresh target gets `baseline.json` copied byte-exact, and an existing
+  config already byte-identical to the baseline is left in place; neither
+  path uses either helper. `install.sh`, and `install.ps1` on a Unix
+  platform, stay Ruby-only; Windows `install.ps1` tries a usable Ruby 2.6+
+  first, then `python`, then `python3`, stopping at the first usable
+  interpreter — a refused merge from the selected helper is never retried
+  through another one. Neither helper is a shipped file and neither is ever
+  copied into the target. Their merge semantics are part of the installer
+  contract below.
 - Mail and its companion unsubscribe integration are not bundled: no MCP
   definitions ship in the baseline, neither `gmail` nor `unsubscribe` is a
   shipped agent, and no install path probes for an executable. A machine's
@@ -64,25 +71,32 @@ installed into an OpenCode config.
 
 - `install.sh` / `install.ps1` prompt for the config directory (default
   `~/.config/opencode`) and recursively copy the shipped files, overwriting
-  them. Unrelated files at the target are left alone; nothing is deleted. No
-  Python in the install path. A target inside the checkout is refused.
+  them. Unrelated files at the target are left alone; nothing is deleted.
+  No Python in the sh install path; Windows `install.ps1` probes `python`
+  and `python3` only for the differing-config merge below. A target inside
+  the checkout is refused.
 - Of `agents/local-{mac,lin,win}.md`, exactly the one matching the current
   platform is installed as `agents/local.md` (`mode: all`; `/local` uses it
   directly and hybrid/qybrid allow it as a subagent). The other platform
   files stay in the repo.
 - The target's `opencode.json` is never replaced wholesale. A fresh target
-  gets `baseline.json` copied byte-exact — no Ruby involved. An existing
-  config byte-identical to the baseline is already up to date: it is left in
-  place — bytes and mtime untouched, no Ruby involved. An existing,
-  customized `opencode.json` is merged through the repo-root
-  `merge-opencode.rb` above; Ruby 2.6+ is needed only for the actual parse
-  and merge. The helper expects a strict UTF-8 JSON object — an optional
-  BOM is allowed — and refuses a malformed document, duplicate keys, a
-  managed provider container of the wrong shape or an unsafe managed path:
-  the merge fails without replacing the config, leaving the existing file in
-  place. That is the helper's document validation, separate from the
-  installers' link guard below — which fails closed on an unsafe managed
-  destination path. A `.jsonc` companion is neither read nor written. The
+  gets `baseline.json` copied byte-exact — no merge helper involved. An
+  existing config byte-identical to the baseline is already up to date: it
+  is left in place — bytes and mtime untouched, no merge helper involved.
+  An existing, customized `opencode.json` is merged through the repo-root
+  helpers above: `install.sh` and `install.ps1` on a Unix platform go
+  through `merge-opencode.rb` (Ruby 2.6+), and Windows `install.ps1` tries
+  a usable Ruby 2.6+ first, then `python`, then `python3` (Python 3.10+,
+  stdlib) — the first usable interpreter runs its helper, and a merge that
+  helper refuses is never retried through another. A helper is needed only
+  for the actual parse and merge. Either helper expects a strict UTF-8
+  JSON object — an optional BOM is allowed — and refuses a malformed
+  document, duplicate keys, a managed provider container of the wrong shape
+  or an unsafe managed path: the merge fails without replacing the config,
+  leaving the existing file in place. That is the helper's document
+  validation, separate from the installers' link guard below — which fails
+  closed on an unsafe managed destination path. A `.jsonc` companion is
+  neither read nor written. The
   merge overwrites the three baseline defaults — `$schema`, `default_agent`
   and `model` — and preserves everything else except the baseline's shipped
   model definitions, which are replaced wholesale at their exact matching
@@ -206,8 +220,8 @@ installed into an OpenCode config.
 
 ## Runner contract
 
-- `skills/hybrid-orchestration/runner.py` — plus its tests — is the only
-  Python in this design. Stdlib 3.10+ only.
+- The Python in this design is `skills/hybrid-orchestration/runner.py` —
+  plus its tests — and the repo-root `merge-opencode.py`. Stdlib 3.10+ only.
 - Endpoint and model come from the environment: `OPENAI_API_URL` — the
   trusted local base URL including `/v1`, the same variable the `basalt`
   provider's `baseURL` resolves from; the runner appends `/chat/completions`
@@ -226,6 +240,7 @@ From the repo root (Windows: `py -3`):
 
 ```sh
 python3 -m unittest discover -s skills/hybrid-orchestration/tests
+python3 tests/test-merge-opencode.py
 ```
 
 Tests stay offline: temporary config directories, patched
