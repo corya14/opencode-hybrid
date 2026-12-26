@@ -264,7 +264,7 @@ function Set-FakeInterp {
 # the real checkout (no enumeration — ignored files and caches stay behind).
 $shipped = [Collections.Generic.List[string]]::new()
 foreach ($n in 'install.ps1', 'update.ps1', 'merge-user-agents.ps1', 'physical-path.ps1', 'merge-opencode.rb', 'merge-opencode.py', 'baseline.json', 'user/AGENTS.md') { $shipped.Add($n) }
-foreach ($a in 'hybrid', 'qybrid', 'expert', 'local-mac', 'local-lin', 'local-win', 'scout', 'worker', 'verifier') { $shipped.Add("agents/$a.md") }
+foreach ($a in 'hybrid', 'qybrid', 'expert', 'local-mac', 'local-lin', 'local-win', 'scout', 'worker', 'verifier', 'coordinator') { $shipped.Add("agents/$a.md") }
 foreach ($c in 'hybrid', 'qybrid', 'expert', 'batch', 'local', 'scout', 'review-hybrid') { $shipped.Add("commands/$c.md") }
 foreach ($n in 'SKILL.md', 'runner.py', 'tests/test_runner.py', 'examples/classify.json',
                'examples/extract.json', 'examples/transform.json', 'examples/extract-items.jsonl',
@@ -309,6 +309,7 @@ try {
     Has 'copy message' 'copied from payload' $fixtureIO.HostOut
     Eq 'agents bytes' $payloadText (Get-Text (Join-Path $FDest 'AGENTS.md'))
     Eq 'baseline bytes' $baselineText (Get-Text (Join-Path $FDest 'opencode.json'))
+    Eq 'coordinator copied' (Get-Text (Join-Path $script:FRepo 'agents/coordinator.md')) (Get-Text (Join-Path $FDest 'agents/coordinator.md'))
     if ((Test-Path -LiteralPath (Join-Path $FDest 'agents/local.md')) -and
         -not (Test-Path -LiteralPath (Join-Path $FDest 'agents/local-mac.md'))) { Pass } else { Fail 'install: platform local.md wrong' }
     if (Test-Path -LiteralPath (Join-Path $FDest 'skills/hybrid-orchestration/runner.py')) { Pass } else { Fail 'install: skills missing' }
@@ -395,10 +396,11 @@ try {
     Has 'hybrid pin' 'model: "openai/gpt-6.2-sol#medium"' (Get-Text (Join-Path $FDest 'agents/hybrid.md'))
     Has 'expert pin' 'model: "openai/gpt-6.3-astra#medium"' (Get-Text (Join-Path $FDest 'agents/expert.md'))
     Has 'worker pin' 'model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k#high"' (Get-Text (Join-Path $FDest 'agents/worker.md'))
+    Has 'coordinator pin' 'model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k#high"' (Get-Text (Join-Path $FDest 'agents/coordinator.md'))
     Eq 'baseline still' $baselineText (Get-Text (Join-Path $FDest 'opencode.json'))
 
     # ---- Luna update: every shipped local agent re-pins — qybrid, local and
-    # scout plain, worker/verifier with #high; hybrid keeps the primary and
+    # scout plain, worker/verifier/coordinator with #high; hybrid keeps the primary and
     # expert the expert model. Machine-local gmail/unsubscribe companions
     # (private additions, no longer shipped) are skipped: their pins stay.
     # The update also never touches opencode.json: a synthetic,
@@ -422,11 +424,15 @@ try {
     Has 'luna scout pin' 'model: "openai/gpt-6-luna"' (Get-Text (Join-Path $FDest 'agents/scout.md'))
     Has 'luna worker pin' 'model: "openai/gpt-6-luna#high"' (Get-Text (Join-Path $FDest 'agents/worker.md'))
     Has 'luna verifier pin' 'model: "openai/gpt-6-luna#high"' (Get-Text (Join-Path $FDest 'agents/verifier.md'))
+    Has 'luna coordinator pin' 'model: "openai/gpt-6-luna#high"' (Get-Text (Join-Path $FDest 'agents/coordinator.md'))
     Eq 'luna gmail untouched' 'model: "native/machine-local"' ((Get-Text (Join-Path $FDest 'agents/gmail.md')) -split "`n" | Where-Object { $_ -match '^model:' })
     Eq 'luna unsubscribe untouched' 'model: "native/machine-local"' ((Get-Text (Join-Path $FDest 'agents/unsubscribe.md')) -split "`n" | Where-Object { $_ -match '^model:' })
     Eq 'luna prompt' 'Use GPT-6 Luna (OpenAI) for local agents? [y/N]' ($fixtureIO.Prompts[$fixtureIO.Prompts.Count - 1])
     $allPrompts = $fixtureIO.Prompts -join "`n"
     if ($allPrompts -notmatch '(?i)gmail|unsubscribe') { Pass } else { Fail 'prompts: a Gmail/unsubscribe mention survived' }
+    $r = Invoke-Installer (Join-Path $script:FRepo 'update.ps1') @($FDest, '', '', 'n', 'test/local#low')
+    Eq 'custom variant update rc' '0' "$($r.Rc)"
+    Has 'coordinator variant' 'model: "test/local#low"' (Get-Text (Join-Path $FDest 'agents/coordinator.md'))
 
     # ---- append: BOM + mixed EOLs + no final LF, then idempotent ----
     $agentsPath = Join-Path $FDest 'AGENTS.md'

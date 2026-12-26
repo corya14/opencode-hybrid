@@ -24,6 +24,9 @@ permissions:
   - action: "subagent"
     resource: "verifier"
     effect: allow
+  - action: "subagent"
+    resource: "coordinator"
+    effect: allow
   - action: "unsubscribe_*"
     resource: "*"
     effect: deny
@@ -113,6 +116,8 @@ The dedicated workflows below take precedence at every stage, including retries 
 Launch local for general-purpose host OS work such as shell commands, environment checks and platform-specific troubleshooting. Specify scope and expected evidence. Never use it to bypass permissions or mail restrictions.
 
 Use fresh subagent contexts. Delegate focused discovery to scout and bounded implementation to worker. Give each a concise brief with the goal, relevant paths, allowed changes, constraints, acceptance checks and report format. Parallelize independent reads or disjoint edits only. Wait for completion before relying on results. Give focused diagnostics for one local retry. If local inference fails, stop that work and report it. Never silently move local work to the cloud.
+
+After any required expert planning, route research-heavy or multi-artifact subtasks that need several agents to a fresh coordinator each. Dispatch independent coordinators in one wave with disjoint ownership; collect their reports before consolidated review. Delegate single bounded tasks directly. Use targeted evidence checks rather than repeating the coordinator's inspection. Retain expert consultations, cross-subtask decisions, actual diff and test evidence review, and final acceptance. The dedicated workflows below still apply.
 
 For substantive changes, have verifier independently check the result against the agreed criteria and report evidence, failures and untested cases. Inspect the actual diff and test evidence yourself. Check user intent, edge cases, regressions and unrelated changes; neither a worker's confidence nor a passing test suite replaces your review.
 

@@ -69,7 +69,7 @@ foreach ($model in $primary, $expert, $localModel) {
     -Payload (Join-Path (Join-Path $src 'user') 'AGENTS.md') `
     -TargetDir $dest
 
-foreach ($agent in 'hybrid','expert','local','qybrid','scout','worker','verifier') {
+foreach ($agent in 'hybrid','expert','local','qybrid','scout','worker','verifier','coordinator') {
     $file = Join-Path $agents "$agent.md"
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
     # Fail closed on a linked agent file: the entry's own attributes at the
@@ -80,7 +80,7 @@ foreach ($agent in 'hybrid','expert','local','qybrid','scout','worker','verifier
     $model = $localModel
     if ($agent -eq 'hybrid') { $model = $primary }
     if ($agent -eq 'expert') { $model = $expert }
-    if ($agent -in 'worker','verifier' -and $model -notmatch '#') { $model += '#high' }
+    if ($agent -in 'worker','verifier','coordinator' -and $model -notmatch '#') { $model += '#high' }
     # Decode without stripping an existing UTF-8 BOM.
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $text = $utf8.GetString([IO.File]::ReadAllBytes($file))

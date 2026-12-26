@@ -527,6 +527,7 @@ mkdir -p "$DEST"
 OUT=$(printf '%s\n' "$DEST" | sh "$REPO/install.sh" 2>&1)
 RC=$?
 eq 'c37 install rc' 0 "$RC"
+if cmp -s "$REPO/agents/coordinator.md" "$DEST/agents/coordinator.md"; then pass; else fail 'c37: coordinator not copied exactly'; fi
 OUT=$(printf '%s\n' "$DEST" '' '' '' '' | sh "$REPO/update.sh" 2>&1)
 RC=$?
 eq 'c37 update rc' 0 "$RC"
@@ -535,10 +536,11 @@ has 'c37 up to date' 'already up to date'
 eq 'c37 hybrid pin' 'model: "openai/gpt-6.2-sol#medium"' "$(grep '^model:' "$DEST/agents/hybrid.md")"
 eq 'c37 expert pin' 'model: "openai/gpt-6.3-astra#medium"' "$(grep '^model:' "$DEST/agents/expert.md")"
 eq 'c37 worker pin' 'model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k#high"' "$(grep '^model:' "$DEST/agents/worker.md")"
+eq 'c37 coordinator pin' 'model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k#high"' "$(grep '^model:' "$DEST/agents/coordinator.md")"
 if cmp -s "$PAYLOAD" "$DEST/AGENTS.md"; then pass; else fail 'c37: AGENTS.md changed on a no-op merge'; fi
 
 # update.sh: Luna re-pins every shipped local agent — qybrid, local and scout
-# plain, worker/verifier with #high; hybrid keeps the primary and expert the
+# plain, worker/verifier/coordinator with #high; hybrid keeps the primary and expert the
 # expert model. Machine-local gmail/unsubscribe companions (private additions,
 # no longer shipped) are skipped: their pins stay untouched, and the Luna
 # prompt no longer mentions them. The update also never touches
@@ -568,12 +570,18 @@ eq 'c38 local pin' 'model: "openai/gpt-6-luna"' "$(grep '^model:' "$DEST/agents/
 eq 'c38 scout pin' 'model: "openai/gpt-6-luna"' "$(grep '^model:' "$DEST/agents/scout.md")"
 eq 'c38 worker pin' 'model: "openai/gpt-6-luna#high"' "$(grep '^model:' "$DEST/agents/worker.md")"
 eq 'c38 verifier pin' 'model: "openai/gpt-6-luna#high"' "$(grep '^model:' "$DEST/agents/verifier.md")"
+eq 'c38 coordinator pin' 'model: "openai/gpt-6-luna#high"' "$(grep '^model:' "$DEST/agents/coordinator.md")"
 eq 'c38 gmail untouched' 'model: "native/machine-local"' "$(grep '^model:' "$DEST/agents/gmail.md")"
 eq 'c38 unsubscribe untouched' 'model: "native/machine-local"' "$(grep '^model:' "$DEST/agents/unsubscribe.md")"
 case "$OUT" in
     *Gmail*|*unsubscribe*) fail 'c38: Luna prompt still mentions Gmail/unsubscribe: $OUT' ;;
     *) pass ;;
 esac
+
+OUT=$(printf '%s\n' "$DEST" '' '' 'n' 'test/local#low' | sh "$REPO/update.sh" 2>&1)
+RC=$?
+eq 'c38a custom variant rc' 0 "$RC"
+eq 'c38a coordinator variant' 'model: "test/local#low"' "$(grep '^model:' "$DEST/agents/coordinator.md")"
 
 # update.sh: an AGENTS.md without markers gets the block appended.
 printf 'custom guidance\n' > "$DEST/AGENTS.md"

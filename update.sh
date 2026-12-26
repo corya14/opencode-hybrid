@@ -94,14 +94,14 @@ done
 # it, the update.
 sh "$src/merge-user-agents.sh" "$src/user/AGENTS.md" "$dest"
 
-for agent in hybrid expert local qybrid scout worker verifier; do
+for agent in hybrid expert local qybrid scout worker verifier coordinator; do
     file=$agent.md
     [ -f "$file" ] && [ ! -L "$file" ] || continue
     model=$local_model
     case $agent in
         hybrid) model=$primary ;;
         expert) model=$expert ;;
-        worker|verifier) case $model in *'#'*) ;; *) model=$model#high ;; esac ;;
+        worker|verifier|coordinator) case $model in *'#'*) ;; *) model=$model#high ;; esac ;;
     esac
     line=$(LC_ALL=C awk '
         NR == 1 { sub(/^\357\273\277/, ""); if ($0 !~ /^---\r?$/) exit; next }
