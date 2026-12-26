@@ -583,6 +583,27 @@ RC=$?
 eq 'c38a custom variant rc' 0 "$RC"
 eq 'c38a coordinator variant' 'model: "test/local#low"' "$(grep '^model:' "$DEST/agents/coordinator.md")"
 
+# update.sh: default answers again — the coordinator pin round-trips back to
+# the shipped #high pin.
+OUT=$(printf '%s\n' "$DEST" '' '' '' '' | sh "$REPO/update.sh" 2>&1)
+RC=$?
+eq 'c38b round-trip rc' 0 "$RC"
+eq 'c38b coordinator pin restored' 'model: "basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k#high"' "$(grep '^model:' "$DEST/agents/coordinator.md")"
+
+# update.sh: an older install without agents/coordinator.md — the missing file
+# is skipped and never created, and the other agents still re-pin.
+legacy=$WORK/dest-legacy
+mkdir -p "$legacy"
+OUT=$(printf '%s\n' "$legacy" | sh "$REPO/install.sh" 2>&1)
+RC=$?
+eq 'c38c legacy install rc' 0 "$RC"
+rm "$legacy/agents/coordinator.md"
+OUT=$(printf '%s\n' "$legacy" '' '' '' '' | sh "$REPO/update.sh" 2>&1)
+RC=$?
+eq 'c38c legacy update rc' 0 "$RC"
+if [ ! -e "$legacy/agents/coordinator.md" ]; then pass; else fail 'c38c: update created the missing coordinator file'; fi
+has 'c38c re-pin message' 'Updated hybrid.md'
+
 # update.sh: an AGENTS.md without markers gets the block appended.
 printf 'custom guidance\n' > "$DEST/AGENTS.md"
 OUT=$(printf '%s\n' "$DEST" '' '' '' '' | sh "$REPO/update.sh" 2>&1)
