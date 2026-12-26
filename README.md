@@ -81,8 +81,8 @@ then recursively copy the shipped files into it:
     expansion); formatting may change as the file is re-emitted.
 - Of `agents/local-mac.md`, `agents/local-lin.md` and `agents/local-win.md`,
   the one matching the current platform is installed as `agents/local.md`.
-  It carries `mode: all`, so it works directly via `/local` and hybrid/qybrid
-  can launch it as a subagent.
+  It carries `mode: all`, so it works directly via `/local` and
+  hybrid/qybrid and coordinator can launch it as a subagent.
 - The config directory's `AGENTS.md` is created or merged with the repo's
   scratch guidance — one block wrapped in standalone
   `<!-- opencode-hybrid:scratch:begin -->` / `<!-- opencode-hybrid:scratch:end -->`
@@ -127,8 +127,8 @@ shipped agents are defensive, not a sign either integration ships.
                        on Windows without a usable Ruby
   AGENTS.md            user guidance — created or merged with exactly one
                        opencode-hybrid scratch block
-  agents/              hybrid, qybrid, expert, worker, verifier, scout,
-                       local (the platform variant)
+  agents/              hybrid, qybrid, expert, coordinator, worker, verifier,
+                       scout, local (the platform variant)
   commands/            hybrid, qybrid, expert, local, batch, scout, review-hybrid
   skills/              complain, hybrid-orchestration — SKILL.md per skill;
                        hybrid-orchestration adds runner.py, tests/, examples/
@@ -170,7 +170,7 @@ and the model lines of the installed agents are re-pinned:
 | `hybrid` | primary — default `openai/gpt-6.2-sol#medium` |
 | `expert` | expert — default `openai/gpt-6.3-astra#medium` |
 | every other shipped agent | local — default `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k` |
-| `worker`, `verifier` | the local model with `#high`, unless the entered local model already contains a `#variant` |
+| `worker`, `verifier`, `coordinator` | the local model with `#high`, unless the entered local model already contains a `#variant` |
 
 Right after the expert prompt, the updaters ask: `Use GPT-6 Luna (OpenAI)
 for local agents? [y/N]`. Yes re-pins every shipped local agent to
@@ -187,12 +187,16 @@ resets the pins to the repo baseline. An update also never refreshes an agent
 body: the refreshed workflow bodies — expert-first planning, verifier
 checks, reconsult rules — ship in the agent files, but the updaters leave
 bodies in place, so an existing install needs the refreshed `hybrid`,
-`qybrid` and `expert` agent files copied over for the workflow. No
-destructive reinstall required: back up the installed `agents/` directory,
-copy the repo's `agents/hybrid.md`, `agents/qybrid.md` and
-`agents/expert.md` into it, then re-pin with the updaters if the target
-uses non-default models. Re-pinning is the non-destructive path: it changes
-the shipped agents' pins and nothing else within the agent files, leaving
+`qybrid`, `expert` and `coordinator` agent files copied over for the
+workflow. For an installation already using the current expert workflow,
+copy `agents/coordinator.md` and refresh `agents/hybrid.md` and
+`agents/qybrid.md`. Updating model pins alone does not install the
+coordinator or grant access to it. No destructive reinstall required: back
+up the installed `agents/` directory, copy the repo's `agents/hybrid.md`,
+`agents/qybrid.md`, `agents/coordinator.md` and `agents/expert.md` into it,
+then re-pin with the updaters if the target uses non-default models.
+Re-pinning is the non-destructive path: it changes the shipped agents' pins
+and nothing else within the agent files, leaving
 your config, the agent bodies and any private agent file the repo does not
 ship in place. A reinstall instead writes `opencode.json` — the exact
 baseline when the target has none or already matches it, a merge when it
@@ -224,7 +228,7 @@ and "local" means `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`.
 | `/local` | `local` — the local model directly, no delegation | local |
 | `/batch` | `hybrid` + the hybrid-orchestration skill | local inference |
 | `/review-hybrid` | `hybrid` — review without editing | primary |
-| subagents | `worker` (local `#high`), `verifier` (local `#high`) | local |
+| subagents | `coordinator` (subtask orchestration), `worker` (implementation), `verifier` (independent checks) | local `#high` |
 
 `default_agent` stays `hybrid`, and the baseline's top-level `model` is
 `openai/gpt-6.2-sol` — the default for anything no agent pin covers. Qybrid
@@ -248,6 +252,16 @@ changes affecting security, permissions, privacy or potential data loss get
 an independent final review in a fresh expert context. The shared primary
 agents do not delegate mail; the mail exclusion stays as defense in depth for
 a machine that adds mail routing locally.
+
+For research-heavy or multi-artifact subtasks, Hybrid and Qybrid can launch a
+`coordinator`. It dispatches independent work together, verifies completed
+results and returns a report of at most 600 tokens with evidence locations.
+It may launch only `scout`, `worker`, `verifier` and the platform `local`
+agent. It cannot launch `expert` or another coordinator. The primary retains
+expert consultations, integration across subtasks and final review. Single
+bounded tasks can still go directly to their usual agent. The coordinator
+uses the local `#high` model by default; the updater's Luna option moves it
+to cloud inference along with the other normally-local agents.
 
 ## 4. The batch runner
 
@@ -334,8 +348,8 @@ install.sh / install.ps1 Prompt for the config dir; recursive overwrite copy;
                          platform local-*.md selected as local.md
 update.sh  / update.ps1  Same prompt; merge the scratch block; re-pin the
                          installed agents' model lines
-agents/                  hybrid, qybrid, expert, worker, verifier, scout,
-                         local-mac.md, local-lin.md, local-win.md
+agents/                  hybrid, qybrid, expert, coordinator, worker, verifier,
+                         scout, local-mac.md, local-lin.md, local-win.md
 commands/                hybrid, qybrid, expert, local, batch, scout, review-hybrid
 skills/                  complain, hybrid-orchestration (SKILL.md each;
                          hybrid-orchestration adds runner.py, tests/, examples/)

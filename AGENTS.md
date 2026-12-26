@@ -77,8 +77,8 @@ installed into an OpenCode config.
   the checkout is refused.
 - Of `agents/local-{mac,lin,win}.md`, exactly the one matching the current
   platform is installed as `agents/local.md` (`mode: all`; `/local` uses it
-  directly and hybrid/qybrid allow it as a subagent). The other platform
-  files stay in the repo.
+  directly and hybrid/qybrid and coordinator allow it as a subagent). The
+  other platform files stay in the repo.
 - The target's `opencode.json` is never replaced wholesale. A fresh target
   gets `baseline.json` copied byte-exact — no merge helper involved. An
   existing config byte-identical to the baseline is already up to date: it
@@ -139,8 +139,8 @@ installed into an OpenCode config.
     `openai/gpt-6.3-astra#medium`
   - every other shipped agent → the entered local model, default
     `basalt/atomicchat-qwen4-35b-a3b-uncensored-1.8-nvfp4-256k`
-  - `worker`, `verifier` → the entered local model with `#high`, unless it
-    already contains a `#variant`
+  - `worker`, `verifier`, `coordinator` → the entered local model with
+    `#high`, unless it already contains a `#variant`
 - Right after the expert prompt, the updaters ask: `Use GPT-6 Luna (OpenAI)
   for local agents? [y/N]`. Yes re-pins every shipped local agent to
   `openai/gpt-6-luna` and skips the local model prompt; the default No
@@ -166,11 +166,15 @@ installed into an OpenCode config.
   to the baseline — and never refreshes an agent body: the workflow itself
   (expert-first planning, verifier checks, reconsult rules) lives in the
   agent file bodies, which an update leaves in place, so an existing
-  install needs the refreshed `hybrid`, `qybrid` and `expert` agent files
-  copied over for the workflow. No destructive reinstall required: back up
-  the installed `agents/` directory, copy the repo's `agents/hybrid.md`,
-  `agents/qybrid.md` and `agents/expert.md` into it, then re-pin with the
-  updaters if the target uses non-default models. Re-pinning is the
+  install needs the refreshed `hybrid`, `qybrid`, `expert` and `coordinator`
+  agent files copied over for the workflow. For an installation already
+  using the current expert workflow, copy `agents/coordinator.md` and
+  refresh `agents/hybrid.md` and `agents/qybrid.md`. Updating model pins
+  alone does not install the coordinator or grant access to it. No
+  destructive reinstall required: back up the installed `agents/` directory,
+  copy the repo's `agents/hybrid.md`, `agents/qybrid.md`,
+  `agents/coordinator.md` and `agents/expert.md` into it, then re-pin with
+  the updaters if the target uses non-default models. Re-pinning is the
   non-destructive path: it changes the shipped agents' `model:` lines and
   nothing else within the agent files, leaving the config, the agent bodies
   and any private unshipped agent file in place. A reinstall instead writes
@@ -196,10 +200,10 @@ installed into an OpenCode config.
   overwritten: back up first and reapply customizations inside them.
 - Pins as shipped: `hybrid` primary — `openai/gpt-6.2-sol#medium`; `expert` —
   `openai/gpt-6.3-astra#medium`; `qybrid`, `local` (any platform variant) and
-  `scout` local; `worker`/`verifier` local with `#high`. Modes: `hybrid` and
-  `qybrid` primary; `local` all; the rest subagents. The baseline's top-level
-  `model` is `openai/gpt-6.2-sol` — the default for anything no agent pin
-  covers.
+  `scout` local; `worker`/`verifier`/`coordinator` local with `#high`. Modes:
+  `hybrid` and `qybrid` primary; `local` all; the rest subagents. The
+  baseline's top-level `model` is `openai/gpt-6.2-sol` — the default for
+  anything no agent pin covers.
 - The workflow the pins serve: `hybrid` owns orchestration and final review;
   the expert gives the mandatory initial plan and acceptance criteria for
   substantive engineering tasks — trivial tasks are exempt — and is
@@ -217,6 +221,12 @@ installed into an OpenCode config.
   applies; it is no longer optional or limited to hard decisions. The shared
   primary agents do not delegate mail either; the mail exclusion stays as
   defense in depth for a machine that adds mail routing locally.
+- Only `hybrid` and `qybrid` may launch `coordinator`. It is a subagent with
+  worker-style file permissions and spawn allows only for `scout`, `worker`,
+  `verifier` and `local`. Keep the shipped tree at three levels maximum. No
+  coordinator recursion or expert access from the coordinator. The primary
+  retains expert consultations and final review; coordinator reports are
+  limited to 600 tokens with evidence locations.
 
 ## Runner contract
 
