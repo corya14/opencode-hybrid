@@ -196,13 +196,19 @@ up the installed `agents/` directory, copy the repo's `agents/hybrid.md`,
 `agents/qybrid.md`, `agents/coordinator.md` and `agents/expert.md` into it,
 then re-pin with the updaters if the target uses non-default models.
 Re-pinning is the non-destructive path: it changes the shipped agents' pins
-and nothing else within the agent files, leaving
-your config, the agent bodies and any private agent file the repo does not
-ship in place. A reinstall instead writes `opencode.json` — the exact
-baseline when the target has none or already matches it, a merge when it
-differs — and replaces the matching shipped agent bodies, and copying those
-shared primary agent bodies over an installed copy replaces only those
-bodies — private additions to a shipped-named agent, mail routing included.
+and nothing else within the agent files, leaving your config, the agent
+bodies and any private agent file the repo does not ship in place. A
+reinstall instead writes `opencode.json` — the exact baseline when the
+target has none or already matches it, a merge when it differs — and
+replaces the matching shipped agent bodies, and copying those shared
+primary agent bodies over an installed copy replaces only those bodies —
+private additions to a shipped-named agent, mail routing included. The
+updaters identify shipped agents by filename, so `coordinator.md` is a
+reserved name: before updating, reinstalling, or refreshing the primaries,
+check for an existing private `coordinator.md` and rename or back it up — a
+same-named private file would be re-pinned by updates and overwritten by a
+reinstall, and refreshing the primaries would also grant it delegation
+access. The preservation applies only to names outside the shipped set.
 Neither deletes unshipped local files: back up before overwriting and
 reapply your customizations after.
 The config directory's `AGENTS.md` is the one other file an update touches:
@@ -255,13 +261,15 @@ a machine that adds mail routing locally.
 
 For research-heavy or multi-artifact subtasks, Hybrid and Qybrid can launch a
 `coordinator`. It dispatches independent work together, verifies completed
-results and returns a report of at most 600 tokens with evidence locations.
-It may launch only `scout`, `worker`, `verifier` and the platform `local`
-agent. It cannot launch `expert` or another coordinator. The primary retains
-expert consultations, integration across subtasks and final review. Single
-bounded tasks can still go directly to their usual agent. The coordinator
-uses the local `#high` model by default; the updater's Luna option moves it
-to cloud inference along with the other normally-local agents.
+results and is instructed to return at most 600 tokens with evidence
+locations — a prompt instruction, not an enforced cap. The shipped
+delegation graph stays three levels deep: it may launch only `scout`,
+`worker`, `verifier` and the platform `local` agent, and cannot launch
+`expert` or another coordinator. The primary retains expert consultations,
+integration across subtasks and final review. Single bounded tasks can still
+go directly to their usual agent. The coordinator uses the local `#high`
+model by default; the updater's Luna option moves it to cloud inference
+along with the other normally-local agents.
 
 ## 4. The batch runner
 
@@ -338,6 +346,7 @@ From the repo root, offline — no network, no live config:
 sh tests/test-merge-user-agents.sh
 pwsh -NoProfile -File tests/test-install-ps1.ps1
 python3 tests/test-merge-opencode.py   # Windows: py -3
+python3 tests/test-agent-permissions.py
 ```
 
 ## Repository layout
@@ -361,7 +370,8 @@ merge-opencode.py        when the target already has an opencode.json that
                          falls back to the .py when no usable Ruby is on
                          PATH); never shipped
 tests/                   Offline tests: test-merge-user-agents.sh,
-                         test-install-ps1.ps1, test-merge-opencode.py
+                         test-install-ps1.ps1, test-merge-opencode.py,
+                         test-agent-permissions.py
 user/AGENTS.md           Scratch guidance block — the installers and updaters
                          create or merge it into the config dir's AGENTS.md
                          (created when absent, never blindly copied over)

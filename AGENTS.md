@@ -182,9 +182,15 @@ installed into an OpenCode config.
   matches it, a merge when it differs — and replaces the matching shipped
   agent bodies, and copying the shared primary agent bodies over an
   installed copy replaces only those bodies — a machine's private additions
-  to a shipped-named agent, mail routing included. Neither deletes unshipped
-  local files: back up before overwriting and reapply your customizations
-  after.
+  to a shipped-named agent, mail routing included. Both updaters identify
+  shipped agents by filename: `coordinator.md` is reserved, so a pre-existing
+  private file with that name would be re-pinned by updates and overwritten
+  by a reinstall — and refreshing the primaries would also grant it
+  delegation access. Check for a private `coordinator.md` and rename or back
+  it up before updating, reinstalling, or refreshing the primaries; the
+  private-file preservation applies only to names outside the shipped set.
+  Neither deletes unshipped local files: back up before overwriting and
+  reapply your customizations after.
 
 ## Ownership and pins
 
@@ -223,10 +229,16 @@ installed into an OpenCode config.
   defense in depth for a machine that adds mail routing locally.
 - Only `hybrid` and `qybrid` may launch `coordinator`. It is a subagent with
   worker-style file permissions and spawn allows only for `scout`, `worker`,
-  `verifier` and `local`. Keep the shipped tree at three levels maximum. No
+  `verifier` and `local`. The shipped delegation graph stays three levels
+  deep — primary, coordinator, leaf — not a runtime-wide restriction. No
   coordinator recursion or expert access from the coordinator. The primary
-  retains expert consultations and final review; coordinator reports are
-  limited to 600 tokens with evidence locations.
+  retains expert consultations and final review; the coordinator is
+  instructed to return at most 600 tokens with evidence locations (a prompt
+  instruction, not an enforced cap). The coordinator's sensitive-file rules
+  are action-scoped to read/edit like worker's — grep and glob on sensitive
+  paths remain allowed, matching worker and the primaries — and `local` is
+  a broader-capability leaf: shell operations, external-directory ask and
+  no explicit `unsubscribe_*` rule of its own.
 
 ## Runner contract
 
@@ -251,6 +263,7 @@ From the repo root (Windows: `py -3`):
 ```sh
 python3 -m unittest discover -s skills/hybrid-orchestration/tests
 python3 tests/test-merge-opencode.py
+python3 tests/test-agent-permissions.py
 ```
 
 Tests stay offline: temporary config directories, patched
